@@ -60,7 +60,7 @@ function Show-Help {
 
 function Invoke-Nas {
     param([string]$Script)
-    ssh "$NasUser@$NasHost" "cd $NasRoot && $Script"
+    ssh "$NasUser@$NasHost" "export PATH=/usr/local/bin:`$PATH; cd $NasRoot && $Script"
 }
 
 function Invoke-Docs {
