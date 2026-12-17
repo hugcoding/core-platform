@@ -16,7 +16,10 @@ const good=setup();good.run();
 assert.equal(good.cat.value,'finance');assert.equal(good.family.value,'bank');
 assert.equal(good.panel.dataset.aiProposalId,'proposal');assert.equal(good.notices.length,1);
 good.run();assert.equal(good.notices.length,1);
-for(const modify of [s=>s.panel.dataset.userEdited='true',s=>s.doc.workset_status='inactive',
+const inactive=setup();inactive.doc.workset_status='inactive';inactive.run();
+assert.equal(inactive.notices.length,1);
+assert.equal(inactive.panel.dataset.aiProposalId,'proposal');
+for(const modify of [s=>s.panel.dataset.userEdited='true',s=>s.doc.workset_status='quarantine',
   s=>s.doc.latest_review_decision='accepted',s=>s.job.dismissed_at='today',
   s=>s.doc.target_proposal.category_code='finance',s=>s.job.family_code='invalid',
   s=>s.job.workset_available=false,s=>s.doc.is_similarity_redundant=true]){
