@@ -1,10 +1,39 @@
 # CORE-back-up en noodherstel
 
-**Status — ontwerp.** De laptopback-up is ingericht. Voor de NAS zijn de cloudback-up en de hersteltest nog gepland. Er is nog geen C2-abonnement gekozen.
+**Status — ontwerp.** De laptopback-up is ingericht. Voor de NAS zijn de cloudback-up en de hersteltest nog gepland. CORE Werkset wordt de centrale plek voor selectie en beoordeling. De uitbreiding is nog niet gebouwd.
 
 Met dit plan kan Hugo na verlies van een laptop, uitval van de NAS of ransomware de juiste herstelversie kiezen en controleren of CORE weer bruikbaar is.
 
 **Nieuwe laptop en werkende NAS?** Volg de [CORE-herstelhandleiding voor Windows](core-herstelhandleiding.md). Bij verlies of beschadiging van NAS-gegevens volg je de [herstelprocedure](#herstelprocedure) hieronder.
+
+## CORE Werkset als beslispunt
+
+Actuele documenten en foto's blijven direct bereikbaar in de cloud. Alles wat je wilt bewaren maar niet dagelijks nodig hebt, gaat naar een doorzoekbaar NAS-archief met een afzonderlijke versleutelde back-up. Werkset toont ook gearchiveerde items zodat je ze kunt terugvinden en opnieuw actief kunt maken.
+
+| Keuze in Werkset | Gewenste locatie | Benodigde bescherming |
+| --- | --- | --- |
+| Actief | Documenten in OneDrive. Foto's in de bestaande bibliotheek van OneDrive of iCloud. | Onafhankelijke versiehistorie op de NAS, inclusief herstel na verwijdering in de cloud. |
+| Archief | Volledig origineel op de NAS, vindbaar via Werkset. | Versleutelde externe back-up met versies. Controleer eerst of OneDrive ruimte heeft. |
+| Te beoordelen | Huidige locatie behouden. | Toon ontbrekende kopieën en onbekende dekking. |
+| Vervangbaar | Huidige locatie behouden. | Alleen na bevestiging uitsluiten van toekomstige back-ups. Deze keuze verwijdert niets. |
+
+**Kritiek** is een aparte markering. Een lopend contract kan tegelijk actief en kritiek zijn. Een afgesloten belastingjaar kan tegelijk gearchiveerd en kritiek zijn. Toon de werkelijke bescherming los van de gewenste locatie.
+
+### Van voorstel tot herstel
+
+1. **Inventariseer** in de bestaande [actieve Werkset](scrum-95-active-workset-portal.md). Begin met documenten uit de OneDrive-import en de persoonlijke mappen die het actieve beleid toelaat. Controleer eerst welke beleidsversie draait. Een import bewijst geen actuele cloudkopie.
+2. **Vergelijk** de locaties van het origineel en de kopieën. Gebruik inhoudshashes waar beschikbaar. Houd verschillende bewerkingen, fotometadata en bijbehorende bestanden bij elkaar. Tel een synchronisatiekopie niet als onafhankelijke back-up.
+3. **Stel voor** waar het bestand thuishoort. Toon per item de reden, bron, gewenste bestemming, laatste gecontroleerde back-up en eventuele onzekerheid. Alleen ouderdom is onvoldoende. Een oud paspoortdocument kan bijvoorbeeld nog relevant zijn.
+4. **Laat Hugo beslissen.** De eerste versie toont alleen voorstellen en filters. Bestaande beoordelingen blijven intact. Voeg later expliciete goedkeuring en uitvoering via Controlled Execution toe. Controleer vlak voor uitvoering de bron opnieuw.
+5. **Controleer het resultaat.** Kopieer eerst, verifieer inhoud en herstelbaarheid en registreer de uitkomst. Bij fouten blijft het origineel staan. Verwijdering uit de actieve cloudmap vereist afzonderlijke toestemming, ook na een geslaagde archivering.
+
+### Eerste oplevering en toetsing
+
+- [ ] Toon in Werkset de huidige locatie, het advies, de reden en de back-updekking. Filter op actief, archief, te beoordelen en ontbrekende bescherming.
+- [ ] Test met een lopend contract, een afgesloten belastingjaar en een bestand dat alleen op de NAS staat. Geen van deze tests verplaatst of verwijdert bestanden.
+- [ ] Rapporteer aantallen en unieke bytes per categorie, inclusief onbekende bronnen. Vergelijk met de actuele vrije OneDrive-ruimte en reserveer ruimte voor versies en groei.
+- [ ] Voeg foto's pas toe na controle van origineelkwaliteit, albumrelaties en toegangsrechten. Beperk iCloud tot expliciet gekozen persoonlijke collecties. Gedeelde gezinsopslag valt buiten de standaardselectie.
+- [ ] Test later ook de omgekeerde route. Een gearchiveerd document moet terug te vinden en zonder overschrijven opnieuw actief te maken zijn.
 
 ## Huidige bescherming
 
@@ -31,10 +60,10 @@ De Git-bundel op de laptop bevat geen NAS-databases. Bewaar ook het herstelplan 
 ## Opslag en beveiliging
 
 1. Meet de geselecteerde mappen, de grootte van de database-exports en de dagelijkse wijzigingen. Schat de opslag voor historische versies met een proefback-up. De bezette ruimte op de NAS is geen abonnementsadvies.
-2. Vergelijk de kosten van Synology C2 Storage Advanced in Frankfurt met het beschikbare budget. Kies de regio en het abonnement pas na akkoord. Advanced is voorgesteld vanwege het instelbare bewaarbeleid.
-3. Schakel tweestapsverificatie in. Activeer versleuteling aan de bron bij het maken van de Hyper Backup-taak. Bewaar het wachtwoord en de gedownloade herstelsleutel buiten de NAS en de back-upbestemming.
-4. Houd de Hyper Backup-sleutel gescheiden van de laptopcode `CORE.key`. Controleer vanaf een tweede apparaat of de wachtwoordmanager en herstelcodes bereikbaar zijn. Plaats geen sleutels in Git, Jira of CORE Docs.
-5. Streef per kritieke gegevensgroep naar drie kopieën op twee soorten opslag, waarvan één buiten de woning. Voor NAS-bestanden leveren de NAS en C2 samen twee kopieën. Plan een derde onafhankelijke kopie, bijvoorbeeld een versleutelde, losgekoppelde USB-schijf.
+2. Gebruik eerst de bestaande abonnementen. Test Duplicati naar een aparte OneDrive-map met een kleine selectie en een proefherstel. Sluit de doelmap uit van import en back-up om herhaling te voorkomen. Overweeg C2 alleen na een aangetoond tekort en akkoord op de kosten.
+3. Schakel tweestapsverificatie in. Activeer versleuteling aan de bron bij het maken van de back-uptaak. Bewaar het wachtwoord en eventuele herstelsleutels buiten de NAS en de back-upbestemming.
+4. Houd het geheim voor de NAS-back-up gescheiden van de laptopcode `CORE.key`. Controleer vanaf een tweede apparaat of de wachtwoordmanager en herstelcodes bereikbaar zijn. Plaats geen sleutels in Git, Jira of CORE Docs.
+5. Streef per kritieke gegevensgroep naar drie kopieën op twee soorten opslag, waarvan één buiten de woning. Voor NAS-bestanden leveren de NAS en de externe back-up samen twee kopieën. Plan een derde onafhankelijke kopie, bijvoorbeeld een versleutelde, losgekoppelde USB-schijf.
 
 ## Dagelijkse uitvoering
 
@@ -44,7 +73,7 @@ Voorgestelde tijden in de tijdzone Europe/Amsterdam. Meet tijdens de proef of de
 | --- | --- | --- |
 | 01.00 | Maak met `pg_dump` een export per database en met `pg_dumpall --globals-only` een export van globale objecten. | Schrijf eerst naar een afgeschermde tijdelijke locatie. Behoud de vorige geslaagde set. |
 | 01.30 | Controleer exitcodes, verwachte bestanden, omvang en leesbaarheid van de archieven. Leg tijdstip en checksums vast. | Markeer een onvolledige set als mislukt en stuur een melding. |
-| 02.00 | Laat Hyper Backup de geselecteerde bestanden en de laatste volledige exportset naar C2 kopiëren. | Meld een verouderde export afzonderlijk, ook als de overdracht slaagt. |
+| 02.00 | Laat de back-uptaak het geselecteerde archief en de laatste volledige exportset versleuteld opslaan. | Meld een verouderde export afzonderlijk, ook als de overdracht slaagt. |
 | Na afloop | Controleer laatste geslaagde versie, vrije ruimte en meldingen. | Onderzoek fouten dezelfde dag en test na correctie opnieuw. |
 
 Gebruik voor PostgreSQL geen gewone kopie van de draaiende datamap als enige herstelbron. Stem bij onderling afhankelijke databases en bestanden een gezamenlijk herstelmoment af. Een leesbaar archief bewijst pas na een proefherstel dat de applicatie ermee kan werken.
@@ -76,10 +105,11 @@ De tijden zijn testdoelen. Voor dagelijks beschermde NAS-gegevens is het doel ma
 - [ ] **Cloud** — De eerste versleutelde versie is voltooid. Een bestand is met de apart bewaarde sleutel op een tweede systeem hersteld.
 - [ ] **Bewaking** — Een gecontroleerde fout levert een melding op. De ouderdom van de laatste database-export wordt apart bewaakt.
 - [ ] **Noodherstel** — De kwartaaltest heeft een datum, geteste versie, gemeten hersteltijd en open verbeterpunten.
-- [ ] **CORE-integratie** — Onderzoek welke gegevens Hyper Backup beschikbaar stelt. Ontwerp daarna een dashboard en de voorgestelde opdrachten `core backup status`, `health`, `database`, `verify` en `history`. Deze opdrachten bestaan nog niet.
+- [ ] **CORE-integratie** — Toon in Werkset per bestand de laatste geslaagde controle. Geef onbekende dekking apart weer als de back-upsoftware onvoldoende bewijs levert.
 
 ## Naslag
 
+- [Duplicati met OneDrive](https://docs.duplicati.com/backup-destinations/file-synchronization-providers/onedrive-destination)
 - [Synology C2 Storage en versiebeleid](https://c2.synology.com/en-global/storage/overview)
 - [Hyper Backup-instellingen en sleutelbeheer](https://kb.synology.com/en-my/DSM/help/HyperBackup/data_backup_settings?version=7)
 - [PostgreSQL-export en herstel](https://www.postgresql.org/docs/current/backup-dump.html)
