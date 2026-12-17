@@ -153,3 +153,23 @@ PostgreSQL-INSERT voor menselijke reviewevents wordt geactiveerd.
 De bestaande Pulse-pagina blijft beschikbaar en bevat een shortcut naar de
 werkset. Een MkDocs-rebuild is alleen nodig wanneer de bijgewerkte documentatie
 direct in de permanente Wiki moet verschijnen.
+## SCRUM-168 — Lokale AI voor Werkset
+
+De Werkset-worker gebruikt een eigen configuratie. Finance en de algemene zoekfunctie behouden hun instellingen. De DNS-naam is een controle op het verwachte netwerkadres. DNS en het IP-adres bewijzen de identiteit van de laptop niet. De verbinding gebruikt HTTP binnen het thuisnetwerk, zonder TLS. Stel de poort nooit open op internet.
+
+| Instelling | Standaardwaarde |
+| --- | --- |
+| `CORE_WORKSET_AI_ENDPOINT` | `http://ai.home.arpa:11434/v1` |
+| `CORE_WORKSET_AI_EXPECTED_IP` | `192.168.68.102` |
+| `CORE_WORKSET_AI_MODEL` | `qwen3.5:4b` |
+
+De worker accepteert voor deze naam uitsluitend het verwachte privé-IPv4-adres en gebruikt dat rechtstreeks voor het verzoek. Bij een laptopwissel moeten de DHCP-reservering, DNS, het verwachte adres en de firewall overeenkomen. Andere endpoints gebruiken de bestaande lokale provider. De speciale Ollama-route volgt geen redirects en gebruikt geen externe proxy.
+
+Het antwoord moet aan het voorstelmodel voldoen. De bestaande validatie van taxonomie en levenscyclus blijft van toepassing. Een correct formaat garandeert geen feitelijke juistheid. Menselijke beoordeling blijft nodig.
+
+### Ingebruikname en herstel
+
+1. Controleer vooraf de bestaande wachtrij, het oude image en de actieve instellingen. De nieuwe variabelen vervangen de gedeelde model- en endpointinstellingen voor deze worker. Automatische selectie uitschakelen stopt geen reeds ingeplande taken.
+2. Test in een tijdelijke container met een fictieve sollicitatiebrief en een document zonder bewijs. Verwacht een voorstel voor de brief en onthouding bij het tweede document.
+3. Na expliciet akkoord op verwerking, vanuit de gecontroleerde NAS-repository met de nieuwe versie, bouw en vervang alleen de Werkset-worker met `docker compose up -d --no-deps --build workset_ai_worker`. Controleer de actieve instellingen, heartbeat en taakstatussen. Bekijk geen documentinhoud in logs.
+4. Stop bij fouten met `docker compose stop workset_ai_worker`. Herstel de vorige image en Compose-configuratie. Start pas opnieuw nadat het oude adres als vertrouwd is geverifieerd. Laat bestaande beoordelingen en wachtrijtaken intact.
