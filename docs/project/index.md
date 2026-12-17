@@ -2,6 +2,8 @@
 
 [CORE-herstelhandleiding voor Windows](core-herstelhandleiding.md)
 
+[CORE-back-up en noodherstel](core-backup-noodherstel.md)
+
 Deze sectie ontsluit de projectdocumentatie binnen de MkDocs-site.
 
 ## Bronnen
