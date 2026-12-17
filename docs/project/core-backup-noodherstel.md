@@ -8,14 +8,18 @@ Met dit plan kan Hugo na verlies van een laptop, uitval van de NAS of ransomware
 
 ## CORE Werkset als beslispunt
 
-Actuele documenten en foto's blijven direct bereikbaar in de cloud. Alles wat je wilt bewaren maar niet dagelijks nodig hebt, gaat naar een doorzoekbaar NAS-archief met een afzonderlijke versleutelde back-up. Werkset toont ook gearchiveerde items zodat je ze kunt terugvinden en opnieuw actief kunt maken.
+CORE Werkset bepaalt op basis van gebruik, relevantie en vervangbaarheid welke levensfase past. Bij twijfel blijft het bestand op zijn plek en vraagt Werkset om beoordeling.
 
-| Keuze in Werkset | Gewenste locatie | Benodigde bescherming |
-| --- | --- | --- |
-| Actief | Documenten in OneDrive. Foto's in de bestaande bibliotheek van OneDrive of iCloud. | Onafhankelijke versiehistorie op de NAS, inclusief herstel na verwijdering in de cloud. |
-| Archief | Volledig origineel op de NAS, vindbaar via Werkset. | Versleutelde externe back-up met versies. Controleer eerst of OneDrive ruimte heeft. |
-| Te beoordelen | Huidige locatie behouden. | Toon ontbrekende kopieën en onbekende dekking. |
-| Vervangbaar | Huidige locatie behouden. | Alleen na bevestiging uitsluiten van toekomstige back-ups. Deze keuze verwijdert niets. |
+- **Actief** — Actuele documenten en recente foto's blijven gesynchroniseerd op NAS, in de cloud en op de laptop. Toon per locatie de laatste synchronisatie, ontbrekende kopieën en conflicten. Houd een onafhankelijke back-up aan.
+- **Archief** — Bewaar het origineel statisch en doorzoekbaar op de NAS, buiten de actieve synchronisatie en met een versleutelde externe back-up. Bij heractivering blijft het archiefexemplaar intact.
+- **Vervangbaar** — Beoordeel periodiek of het bestand nog nodig is en of het opnieuw te verkrijgen is. Vervangbaar betekent dat verwijdering overwogen kan worden.
+
+### Verwijderen in twee stappen
+
+1. **Soft delete** — Na goedkeuring gaat het bestand naar een herstelbare quarantaine. Registreer herkomst, reden, betrokken locaties en uiterste hersteldatum. Herstel moet mogelijk zijn zonder een nieuwere versie te overschrijven.
+2. **Hard delete** — Na de wachttijd controleert Werkset opnieuw de vervangbaarheid, eventuele bewaarplichten en de gevolgen voor alle synchronisatielocaties. Vraag afzonderlijke bevestiging voor definitieve verwijdering en registreer de uitkomst. Back-upversies volgen hun eigen bewaarbeleid.
+
+De grens voor recente foto's en de wachttijd voor definitieve verwijdering zijn nog te bepalen. Een verlopen termijn geeft geen toestemming om te verwijderen.
 
 **Kritiek** is een aparte markering. Een lopend contract kan tegelijk actief en kritiek zijn. Een afgesloten belastingjaar kan tegelijk gearchiveerd en kritiek zijn. Toon de werkelijke bescherming los van de gewenste locatie.
 
