@@ -1,5 +1,7 @@
 # Project Documentation
 
+[CORE-herstelhandleiding voor Windows](core-herstelhandleiding.md)
+
 Deze sectie ontsluit de projectdocumentatie binnen de MkDocs-site.
 
 ## Bronnen

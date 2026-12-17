@@ -60,6 +60,7 @@ nav:
   - Operations: wiki/operations.md
   - Project:
       - Overview: project/index.md
+      - CORE-herstelhandleiding: project/core-herstelhandleiding.md
       - SCRUM-53 Database Review: project/scrum-53-database-schema-review.md
       - SCRUM-55 Realtime Scanning: project/scrum-55-realtime-scanning.md
       - SCRUM-76 OneDrive Baseline: project/scrum-76-onedrive-baseline.md
