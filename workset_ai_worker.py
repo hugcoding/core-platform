@@ -16,6 +16,7 @@ import psycopg2.extras
 import redis
 from core.runtime.capacity import worker_resources as host_resources, cpu_blocked
 
+from core.semantic import workset_ollama
 from core.semantic.rag import GenerationRequest, OpenAICompatibleLocalProvider
 from core.semantic.automatic_workset_ai import REQUESTED_BY, PAGE_SQL, eligible, enqueue_page
 from core.semantic.workset_llm import (
@@ -240,9 +241,13 @@ def ocr_context(artifact: dict[str, Any]) -> dict[str, Any]:
 
 def process_job(job: dict[str, Any]) -> None:
     prompt = json.loads(PROMPT_PATH.read_text("utf-8"))
-    provider = OpenAICompatibleLocalProvider(
-        ENDPOINT, timeout_seconds=int(os.getenv("CORE_LLM_TIMEOUT_SECONDS", "600")),
-    )
+    timeout = int(os.getenv("CORE_LLM_TIMEOUT_SECONDS", "600"))
+    if ENDPOINT == workset_ollama.ENDPOINT:
+        provider = workset_ollama.WorksetOllama(
+            int(job["file_id"]), timeout, os.environ["CORE_WORKSET_AI_EXPECTED_IP"],
+        )
+    else:
+        provider = OpenAICompatibleLocalProvider(ENDPOINT, timeout_seconds=timeout)
     started = time.monotonic()
     with db_connect() as conn, conn.cursor() as cur:
         if job.get("requested_by") == REQUESTED_BY:
