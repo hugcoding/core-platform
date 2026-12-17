@@ -255,7 +255,7 @@ async function applyAiProposalToForm(dialog) {
 
   let card = findCard();
   if (!card && !state.loading) {
-    dialog.querySelector('.ai-accept-message').textContent = 'Documentkaart laden…';
+    dialog.querySelector('.ai-accept-message').textContent = 'Documentkaart ladenâ€¦';
     await loadAiDocument(Number(job.file_id));
     if (!dialog.open || dialog.dataset.jobId !== jobId) return;
     card = findCard();
