@@ -153,6 +153,7 @@ PostgreSQL-INSERT voor menselijke reviewevents wordt geactiveerd.
 De bestaande Pulse-pagina blijft beschikbaar en bevat een shortcut naar de
 werkset. Een MkDocs-rebuild is alleen nodig wanneer de bijgewerkte documentatie
 direct in de permanente Wiki moet verschijnen.
+
 ## SCRUM-168 — Lokale AI voor Werkset
 
 De Werkset-worker gebruikt een eigen configuratie. Finance en de algemene zoekfunctie behouden hun instellingen. De DNS-naam is een controle op het verwachte netwerkadres. DNS en het IP-adres bewijzen de identiteit van de laptop niet. De verbinding gebruikt HTTP binnen het thuisnetwerk, zonder TLS. Stel de poort nooit open op internet.
@@ -173,3 +174,14 @@ Het antwoord moet aan het voorstelmodel voldoen. De bestaande validatie van taxo
 2. Test in een tijdelijke container met een fictieve sollicitatiebrief en een document zonder bewijs. Verwacht een voorstel voor de brief en onthouding bij het tweede document.
 3. Na expliciet akkoord op verwerking, vanuit de gecontroleerde NAS-repository met de nieuwe versie, bouw en vervang alleen de Werkset-worker met `docker compose up -d --no-deps --build workset_ai_worker`. Controleer de actieve instellingen, heartbeat en taakstatussen. Bekijk geen documentinhoud in logs.
 4. Stop bij fouten met `docker compose stop workset_ai_worker`. Herstel de vorige image en Compose-configuratie. Start pas opnieuw nadat het oude adres als vertrouwd is geverifieerd. Laat bestaande beoordelingen en wachtrijtaken intact.
+
+### Praktijktest op de NAS
+
+Open [CORE Werkset](http://core.home.arpa:8080/coreworkset). Kies één testdocument zonder lopende opdracht, klik op **Vraag AI-voorstel aan** en controleer daarna **Bekijk AI-voorstel**. Houd Nitro en Ollama beschikbaar. Een voorstel vereist beoordeling. Een geldig JSON-formaat garandeert geen feitelijk juiste toelichting.
+
+- **DNS en toegang** — De NAS en het Docker-netwerk moeten de lokale naam kunnen opzoeken. De adapter controleert het IPv4-adres en gebruikt dat voor de verbinding omdat Ollama de alias als HTTP-host weigerde. Beperk TCP 11434 op Nitro tot de NAS en het vertrouwde privéprofiel.
+- **AI** — De eerste productietaak leverde een voorstel op. Bij een verouderde capaciteitsmelding controleer je de Redis-heartbeat. De worker serialiseert samengestelde CPU-gegevens als JSON voordat hij de status in Redis opslaat.
+- **OCR** — Vier bestaande taken hadden eerst tekstherkenning nodig. De reserveringsquery vergrendelt uitsluitend de taakrij. Controleer bij `waiting_for_ocr` eerst de OCR-taak. Bij `waiting_for_cpu` wacht de worker op voldoende capaciteit. Dien de taak niet opnieuw in.
+- **Herstel** — Voor de uitrol zijn de vorige images lokaal bewaard met de tags `core-finance-ai:pre-scrum168` en `core-finance-ocr:pre-scrum168`. Behoud het oorspronkelijke Compose-project en de Finance-override bij herstel. Controleer het doeladres voordat taken hervatten.
+
+Zie [SCRUM-168](https://hugohoogendoorn.atlassian.net/browse/SCRUM-168), [PR 245](https://github.com/hugcoding/core-platform/pull/245) en [PR 246](https://github.com/hugcoding/core-platform/pull/246).
