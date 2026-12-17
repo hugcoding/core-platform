@@ -371,6 +371,15 @@ def fail_or_retry(job: dict[str, Any], exc: Exception) -> None:
             """, (type(exc).__name__, job["id"]))
 
 
+def resource_status(resources, reason):
+    """Redis hash values must be scalar. Preserve nested capacity policy as JSON."""
+    return {
+        **{key: value if type(value) in (str, int, float) else json.dumps(value)
+           for key, value in resources.items()},
+        "gate_reason": reason or "ready",
+    }
+
+
 def main() -> int:
     client = redis.Redis(host=os.getenv("REDIS_HOST", "redis"), decode_responses=True)
     next_discovery, after_id = 0.0, 0
@@ -398,9 +407,7 @@ def main() -> int:
             pending_job = peek_job()
             reason = service_reason or resource_gate(resources, stream_lag(client), pending_job)
             client.set("workset_ai_worker:heartbeat", datetime.now(timezone.utc).isoformat(), ex=90)
-            client.hset("workset_ai_worker:resources", mapping={
-                **resources, "gate_reason": reason or "ready",
-            })
+            client.hset("workset_ai_worker:resources", mapping=resource_status(resources, reason))
             set_pending_reason(reason)
             if reason:
                 time.sleep(POLL_SECONDS)

@@ -27,6 +27,14 @@ class WorksetOcrQueueTests(unittest.TestCase):
         }):
             cls.worker = importlib.import_module("workset_ocr_worker")
 
+    def test_claim_only_locks_queue_row(self):
+        from unittest.mock import patch
+        with patch.object(self.worker, "db_connect") as connect:
+            cursor = connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = None
+            self.assertIsNone(self.worker.claim_job())
+            self.assertIn("FOR UPDATE OF j SKIP LOCKED", cursor.execute.call_args.args[0])
+
     def test_migration_is_persistent_content_bound_and_reversible(self):
         migration = (ROOT / "database/migrations/20260821_add_workset_ocr_jobs.sql").read_text()
         rollback = (ROOT / "database/migrations/rollback/20260821_add_workset_ocr_jobs.sql").read_text()

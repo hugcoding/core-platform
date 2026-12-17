@@ -27,6 +27,16 @@ class WorksetAiQueueTests(unittest.TestCase):
         }):
             cls.worker = importlib.import_module("workset_ai_worker")
 
+    def test_capacity_snapshot_redis_scalars(self):
+        import json
+        nested = {"ai": {"paused": False}}
+        snapshot = {"cpu_admission": nested, "cpu_load_percent": 12.5}
+        result = self.worker.resource_status(snapshot, None)
+        self.assertEqual(json.loads(result["cpu_admission"]), nested)
+        self.assertEqual(result["cpu_load_percent"], 12.5)
+        self.assertEqual(result["gate_reason"], "ready")
+        self.assertIs(snapshot["cpu_admission"], nested)
+
     def test_resource_gate_protects_cpu_memory_and_core_pipeline(self):
         self.assertEqual("waiting_for_cpu", self.worker.resource_gate(
             {"cpu_load_percent": 80, "available_memory_mib": 8000}, 0,
