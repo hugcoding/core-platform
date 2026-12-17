@@ -38,9 +38,37 @@ function refreshAiQueue(){
   })();
   return aiQueue.inFlight;
 }
-function ensureAiBell(){let bell=document.querySelector('.ai-notification');if(bell)return bell;bell=document.createElement('div');bell.className='ai-notification';bell.innerHTML=`<button type="button" class="ai-bell" aria-expanded="false" aria-label="AI-voorstellen"><span aria-hidden="true">&#128276;</span><b>0</b></button><section class="ai-ready-list" hidden><strong>AI-voorstellen gereed</strong><div></div></section>`;document.querySelector('.workset-page header').append(bell);bell.querySelector('.ai-bell').addEventListener('click',()=>{const list=bell.querySelector('.ai-ready-list'),open=list.hidden;list.hidden=!open;bell.querySelector('.ai-bell').setAttribute('aria-expanded',String(open))});bell.addEventListener('click',event=>{const item=event.target.closest('[data-ai-ready-file]');if(!item)return;ws('worksetSearch').value=item.dataset.filename;bell.querySelector('.ai-ready-list').hidden=true;loadWorkset(true)});return bell}
+function ensureAiBell(){let bell=document.querySelector('.ai-notification');if(bell)return bell;bell=document.createElement('div');bell.className='ai-notification';bell.innerHTML=`<button type="button" class="ai-bell" aria-expanded="false" aria-label="AI-voorstellen"><span aria-hidden="true">&#128276;</span><b>0</b></button><section class="ai-ready-list" hidden><strong>AI-voorstellen gereed</strong><div></div></section>`;document.querySelector('.workset-page header').append(bell);bell.querySelector('.ai-bell').addEventListener('click',()=>{const list=bell.querySelector('.ai-ready-list'),open=list.hidden;list.hidden=!open;bell.querySelector('.ai-bell').setAttribute('aria-expanded',String(open))});bell.addEventListener('click', event => {
+    const item = event.target.closest('[data-ai-ready-file]');
+    if (!item) return;
+    bell.querySelector('.ai-ready-list').hidden = true;
+    bell.querySelector('.ai-bell').setAttribute('aria-expanded', 'false');
+    openAiNotification(Number(item.dataset.aiReadyFile));
+  });
+  return bell}
 function isOcrAdvice(job){return job?.status==='abstained'&&['ocr_required_from_existing_evidence','ocr_recommended_no_extractable_text'].includes(job.reason)}
 function latestAiJobsByFile(jobs){const latest=new Map();for(const job of jobs){const fileId=Number(job.file_id),current=latest.get(fileId),jobTime=Date.parse(job.requested_at||0),currentTime=Date.parse(current?.requested_at||0);if(!current||jobTime>currentTime||(jobTime===currentTime&&String(job.id)>String(current.id)))latest.set(fileId,job)}return[...latest.values()]}
+async function loadAiDocument(fileId) {
+  if (state.loading) return false;
+  clearTimeout(timer);
+  for (const key of ['Status','Review','Decision','Nomination','Extension','Family']) {
+    ws('workset' + key).value = 'all';
+  }
+  ws('worksetSearch').value = String(fileId);
+  await loadWorkset(true);
+  return state.documents.some(doc => Number(doc.file_id) === fileId);
+}
+
+function openAiNotification(fileId) {
+  const job = aiQueue.jobs.get(fileId);
+  if (!job || !aiBellEntry(job)) return;
+  if (job.status === 'ready') {
+    reviewAi(fileId);
+    return;
+  }
+  return loadAiDocument(fileId);
+}
+
 function aiBellEntry(job){if(job.workset_available===false)return null;const ocrJob=ocrQueue.jobs.get(Number(job.file_id));if(job.status==='ready'&&job.awaiting_human_review)return{...job,notification_label:'Voorstel gereed'};if(!isOcrAdvice(job))return null;if(!ocrJob)return{...job,notification_label:'OCR aanbevolen'};if(ocrJob.status==='ready')return{...job,notification_label:'OCR gereed'};if(ocrJob.status==='failed')return{...job,notification_label:'OCR mislukt'};return null}
 function renderAiBell(jobs){const bell=ensureAiBell(),ready=latestAiJobsByFile(jobs).map(aiBellEntry).filter(Boolean);bell.querySelector('.ai-bell b').textContent=ready.length;bell.classList.toggle('has-ready',ready.length>0);bell.querySelector('.ai-ready-list div').innerHTML=ready.length?ready.map(job=>`<button type="button" data-ai-ready-file="${job.file_id}" data-filename="${wsEsc(job.filename)}"><span>${wsEsc(job.filename)}</span><small>${wsEsc(job.notification_label)}</small></button>`).join(''):'<p>Geen nieuwe voorstellen of OCR-acties.</p>'}
 function aiInfo(proposal){if(!proposal)return'';return`<span class="ai-info"><button type="button" class="ai-info-button" aria-expanded="false" aria-label="AI-informatie">AI</button><span class="ai-info-popover" role="tooltip" hidden><strong>AI-analyse</strong><dl><dt>Status</dt><dd>${wsEsc(aiStatusLabel(proposal.status))}</dd><dt>Confidence</dt><dd>${wsEsc(proposal.confidence)}</dd><dt>Reden</dt><dd>${wsEsc(aiReasonInDutch(proposal.reason))}</dd><dt>Privacy</dt><dd>${wsEsc(proposal.privacy_advice)}</dd><dt>Model</dt><dd>${wsEsc(proposal.model_id)}</dd><dt>Prompt</dt><dd>${wsEsc(proposal.prompt_version)}</dd></dl><small>${wsEsc(proposal.created_at||proposal.proposal_created_at)}</small></span></span>`}
@@ -117,6 +145,7 @@ function ensureAiDialog(){
         privacy en lifecycle daarna nog aanpassen voordat je bevestigt.
       </p>
 
+      <a class="ai-open-original" target="_blank" rel="noopener noreferrer">Open origineel</a>
       <dl class="ai-proposal-diff"></dl>
 
       <p class="ai-accept-message" aria-live="polite"></p>
@@ -135,7 +164,9 @@ function ensureAiDialog(){
   document.body.append(dialog);
   return dialog;
 }
-function reviewAi(fileId){const job=aiQueue.jobs.get(Number(fileId));if(!job||job.status!=='ready')return;const dialog=ensureAiDialog(),labels={low:'Laag',medium:'Middel',high:'Hoog',active:'Actief',archive:'Inactief / archief',needs_review:'Later beoordelen'},category=state.taxonomy.categories.find(item=>item.code===job.category_code)?.label||job.category_code,family=state.taxonomy.families.find(item=>item.code===job.family_code)?.label||job.family_code;dialog.dataset.jobId=job.id;dialog.querySelector('.ai-proposal-diff').innerHTML=`<dt>Document</dt><dd>${wsEsc(job.filename)}</dd><dt>Bestandsnaam</dt><dd>${wsEsc(job.suggested_filename||job.filename)} (ongewijzigd)</dd><dt>Doelpad</dt><dd>${wsEsc(job.suggested_target_path)}</dd><dt>Categorie</dt><dd>${wsEsc(category)}</dd><dt>Familie</dt><dd>${wsEsc(family)}</dd><dt>Privacy</dt><dd>${wsEsc(labels[job.privacy_advice]||job.privacy_advice)}</dd><dt>Lifecycle</dt><dd>${wsEsc(labels[job.lifecycle]||job.lifecycle)}</dd><dt>Confidence</dt><dd>${wsEsc(job.confidence)}</dd><dt>Reden</dt><dd>${wsEsc(job.reason)}</dd><dt>Model</dt><dd>${wsEsc(job.model_id)}</dd><dt>Prompt</dt><dd>${wsEsc(job.prompt_version)}</dd>`;dialog.querySelector('.ai-accept-message').textContent='';dialog.showModal()}
+function reviewAi(fileId){const job=aiQueue.jobs.get(Number(fileId));if(!job||job.status!=='ready')return;const dialog=ensureAiDialog(),labels={low:'Laag',medium:'Middel',high:'Hoog',active:'Actief',archive:'Inactief / archief',needs_review:'Later beoordelen'},category=state.taxonomy.categories.find(item=>item.code===job.category_code)?.label||job.category_code,family=state.taxonomy.families.find(item=>item.code===job.family_code)?.label||job.family_code;dialog.dataset.jobId=job.id;
+  dialog.querySelector('.ai-open-original').href = `/api/v1/workset/${Number(job.file_id)}/content`;
+  dialog.querySelector('.ai-proposal-diff').innerHTML=`<dt>Document</dt><dd>${wsEsc(job.filename)}</dd><dt>Bestandsnaam</dt><dd>${wsEsc(job.suggested_filename||job.filename)} (ongewijzigd)</dd><dt>Doelpad</dt><dd>${wsEsc(job.suggested_target_path)}</dd><dt>Categorie</dt><dd>${wsEsc(category)}</dd><dt>Familie</dt><dd>${wsEsc(family)}</dd><dt>Privacy</dt><dd>${wsEsc(labels[job.privacy_advice]||job.privacy_advice)}</dd><dt>Lifecycle</dt><dd>${wsEsc(labels[job.lifecycle]||job.lifecycle)}</dd><dt>Confidence</dt><dd>${wsEsc(job.confidence)}</dd><dt>Reden</dt><dd>${wsEsc(job.reason)}</dd><dt>Model</dt><dd>${wsEsc(job.model_id)}</dd><dt>Prompt</dt><dd>${wsEsc(job.prompt_version)}</dd>`;dialog.querySelector('.ai-accept-message').textContent='';dialog.showModal()}
 async function acceptCompleteAi(dialog){const button=dialog.querySelector('.accept-complete-ai'),message=dialog.querySelector('.ai-accept-message');button.disabled=true;message.textContent='Menselijke beoordelingen opslaan...';try{const response=await fetch(`/api/v1/workset/ai-jobs/${dialog.dataset.jobId}/accept`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idempotency_key:reviewId()})});const data=await response.json();if(!response.ok)throw Error(data.detail||response.status);message.textContent='Volledig voorstel is als menselijk oordeel opgeslagen';setTimeout(()=>{dialog.close();
 refreshAiQueue();loadWorkset(true)},700)}catch(error){message.textContent=`Overnemen mislukt: ${error.message}`;button.disabled=false}}
 document.addEventListener('click', event => {
@@ -216,15 +247,22 @@ async function applyAiProposalToForm(dialog) {
     return;
   }
 
-  const card = [...document.querySelectorAll('.document-card')]
+  const findCard = () => [...document.querySelectorAll('.document-card')]
     .find(card => {
       const actions = card.querySelector('.ai-document-actions');
       return Number(actions?.dataset.fileId) === Number(job.file_id);
     });
 
-  if (!card) {
+  let card = findCard();
+  if (!card && !state.loading) {
+    dialog.querySelector('.ai-accept-message').textContent = 'Documentkaart laden…';
+    await loadAiDocument(Number(job.file_id));
+    if (!dialog.open || dialog.dataset.jobId !== jobId) return;
+    card = findCard();
+  }
+  if (!card || String(aiQueue.jobs.get(Number(job.file_id))?.id) !== jobId) {
     dialog.querySelector('.ai-accept-message').textContent =
-      'Documentkaart niet meer zichtbaar.';
+      'Documentkaart of voorstel niet beschikbaar. Vernieuw Werkset en probeer opnieuw.';
     return;
   }
 
