@@ -88,7 +88,7 @@ def claim_job() -> dict[str, Any] | None:
             LEFT JOIN public.v_workset_current_physical_location location ON location.file_id=f.id
             WHERE j.status='pending' AND f.deleted_at IS NULL
             ORDER BY j.priority DESC,j.requested_at,j.id
-            FOR UPDATE SKIP LOCKED LIMIT 1
+            FOR UPDATE OF j SKIP LOCKED LIMIT 1
         """)
         job = cur.fetchone()
         if not job:
