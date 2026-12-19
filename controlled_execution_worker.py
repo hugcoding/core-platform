@@ -57,7 +57,7 @@ def stream_lag(client: redis.Redis) -> int:
     return total
 
 
-def resource_block(resources: dict[str, float], lag: int) -> str | None:
+def resource_block(resources: dict[str, Any], lag: int) -> str | None:
     if not resources.get("capacity_available",1): return "capacity_unavailable"
     if resources["available_memory_mib"] < MIN_AVAILABLE_MIB: return "waiting_for_memory"
     if cpu_blocked(resources, 'execution', CPU_LIMIT_PERCENT): return "waiting_for_cpu"
@@ -233,8 +233,11 @@ def main() -> None:
     while True:
         try:
             resources = host_resources(); lag = stream_lag(client); waiting = resource_block(resources, lag)
+            # Keep the nested CPU policy for admission only. Redis hashes need scalar values.
+            metrics = {key: value for key, value in resources.items() if type(value) in (int, float)}
             client.hset("controlled_execution_worker:heartbeat", mapping={
-                "status": waiting or "active", "updated_at": int(time.time()), **resources, "stream_lag": lag,
+                "status": waiting or "active", "updated_at": int(time.time()), **metrics,
+                "stream_lag": lag, "error": "",
             })
             if not waiting: run_once(client)
         except Exception as exc:
