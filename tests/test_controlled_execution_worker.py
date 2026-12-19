@@ -18,6 +18,34 @@ class ControlledExecutionWorkerTests(unittest.TestCase):
         sys.modules.setdefault("redis", redis_module)
         cls.worker = importlib.import_module("controlled_execution_worker")
 
+    def test_heartbeat_accepts_cpu_policy_and_respects_admission(self):
+        for policy, expected in (
+            ({"execution": {"paused": False, "reason": None}}, "active"),
+            ({"execution": {"paused": True, "reason": "waiting_for_cpu"}}, "waiting_for_cpu"),
+            (None, "active"),
+        ):
+            with self.subTest(policy=policy):
+                resources = {"capacity_available": 1, "available_memory_mib": 9000,
+                             "cpu_load_percent": 10, "sampled_at": 123.5, "cpu_admission": policy}
+                client = mock.Mock()
+                client.xinfo_groups.return_value = []
+                with mock.patch.object(self.worker, "redis_connect", return_value=client), \
+                     mock.patch.object(self.worker, "host_resources", return_value=resources), \
+                     mock.patch.object(self.worker, "run_once") as run, \
+                     mock.patch.object(self.worker.time, "sleep", side_effect=StopIteration), \
+                     self.assertRaises(StopIteration):
+                    self.worker.main()
+                client.hset.assert_called_once()
+                heartbeat = client.hset.call_args.kwargs["mapping"]
+                self.assertEqual(expected, heartbeat["status"])
+                self.assertTrue(all(type(v) in (str, int, float, bytes) for v in heartbeat.values()))
+                self.assertEqual(10, heartbeat["cpu_load_percent"])
+                self.assertIs(resources["cpu_admission"], policy)
+                if expected == "active":
+                    run.assert_called_once_with(client)
+                else:
+                    run.assert_not_called()
+
     def test_resource_gate_prioritizes_memory_and_core_streams(self):
         self.assertEqual("waiting_for_memory", self.worker.resource_block(
             {"available_memory_mib": 100, "cpu_load_percent": 10}, 0))
