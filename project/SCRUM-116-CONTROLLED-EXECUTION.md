@@ -4,6 +4,17 @@ Een menselijke selectie van maximaal 25 bestanden wordt immutable vastgelegd. De
 `controlled_execution_worker` voert uitsluitend goedgekeurde batches uit en
 gebruikt de bestaande geverifieerde move-primitives.
 
+## Herbeoordeling na classificatiecorrectie (SCRUM-181)
+
+Bij een gewijzigde categorie of familie bewaart Werkset het herberekende
+doelpad naast het oorspronkelijke voorstel. Een expliciet opgegeven pad blijft
+leidend. Bij oudere correcties zonder opgeslagen nieuw pad blokkeren de
+uitvoerwachtrij en de migratieplanner de kandidaat (`classification_path_mismatch`).
+Open **Blokkades bekijken**, zoek het document in Werkset, controleer de
+voorgestelde map en sla de beoordeling opnieuw op. Controleer het doelpad
+in de wachtrij vóór goedkeuring. Bestaande batches en eerder verplaatste
+bestanden veranderen hierdoor niet.
+
 ## Automatisch herstel van gewijzigd bronbestand
 
 Wanneer de preflight `source_size_changed` vaststelt, verplaatst CORE niets.
