@@ -58,6 +58,14 @@ class PersonalMigrationExecutorTests(unittest.TestCase):
         self.assertIn("h.selected_file_id = v.file_id", runtime)
         self.assertIn("h.eligible_for_executor", runtime)
 
+    def test_stale_review_blocks_before_physical_checks(self):
+        from tools.runtime import personal_migration_executor as runtime
+        row = {"file_id": "1", "target_path_basis": "classification_path_mismatch"}
+        with patch.object(runtime, "copy_rows", return_value=[row]):
+            ready, blocked = runtime.inspect_candidates(1, 0)
+        self.assertEqual([], ready)
+        self.assertEqual("classification_path_mismatch", blocked[0]["blocked_reason"])
+
     def test_candidate_query_uses_current_content_group_hash_column(self):
         runtime = (ROOT / "tools/runtime/personal_migration_executor.py").read_text()
         self.assertIn("g.content_sha256 = v.content_sha256", runtime)

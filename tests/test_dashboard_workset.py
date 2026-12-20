@@ -105,12 +105,13 @@ class DashboardWorksetTests(unittest.TestCase):
     def test_queue_inventory_is_shared_and_keeps_leaders_beyond_window(self):
         exact = {"file_id": 2, "leader_file_id": 900, "leader_path": "/volume1/data/old.pdf"}
         primary = {"file_id": 1, "queue_rank": 1, "effective_lifecycle": "active",
+                   "target_path_basis": "human_review",
                    "target_path": "/volume1/data/Persoonlijk/Actief/Test/1.pdf",
                    "content_group_id": "g", "deletion_nomination_id": None}
         leader = {**primary, "file_id": 900, "queue_rank": 501,
                   "target_path": "/volume1/data/Persoonlijk/Actief/Test/900.pdf"}
         with mock.patch.object(self.dashboard, "query_one", side_effect=[{"available": True}, {"available": False}]), \
-             mock.patch.object(self.dashboard, "query_all", side_effect=[[exact], [primary, leader], [], []]) as query, \
+             mock.patch.object(self.dashboard, "query_all", side_effect=[[exact], [primary, leader], [], [], []]) as query, \
              mock.patch.object(self.dashboard, "complete_directory_target", side_effect=lambda row: row), \
              mock.patch.object(self.dashboard, "ensure_taxonomy_subdirectory_target", side_effect=lambda row: row), \
              mock.patch.object(self.dashboard, "exclude_already_controlled", side_effect=lambda rows, controlled: rows), \
@@ -121,9 +122,24 @@ class DashboardWorksetTests(unittest.TestCase):
         self.assertEqual(leader["target_path"], ready[0]["leader_correction_target"])
         self.assertNotIn("queue_rank", ready[1])
         self.assertEqual([], blocked)
-        self.assertEqual(4, query.call_count)
+        self.assertEqual(5, query.call_count)
         self.assertIn("queue_rank <= 500 OR file_id = ANY(%s)", query.call_args_list[1].args[1])
         self.assertEqual(([900],), query.call_args_list[1].args[2])
+
+    def test_stale_classification_blocks_even_with_staging_approval(self):
+        item = {"file_id": 1, "queue_rank": 1, "effective_lifecycle": "archive",
+                "source_path": "/volume1/data/Persoonlijk/Actief/source.pdf",
+                "target_path": "/volume1/data/Persoonlijk/Inactief/Old/source.pdf",
+                "target_path_basis": "classification_path_mismatch", "content_group_id": "g"}
+        with mock.patch.object(self.dashboard, "query_one", return_value={"available": True}), \
+             mock.patch.object(self.dashboard, "query_all", side_effect=[[], [], [item], [item], [item], []]):
+            ready, blocked = self.dashboard.controlled_execution_candidates(mock.Mock())
+        self.assertEqual([], ready)
+        self.assertEqual(["classification_path_mismatch"], [r["blocked_reason"] for r in blocked])
+        with mock.patch.object(self.dashboard, "db_connect"), \
+             mock.patch.object(self.dashboard, "controlled_execution_candidates", return_value=(ready, blocked)):
+            preview = self.dashboard.controlled_execution_queue_preview()
+        self.assertEqual(1, preview["blocked_candidates"][0]["file_id"])
 
     def test_host_uses_central_snapshot(self):
         from core.runtime import capacity
@@ -836,7 +852,14 @@ class DashboardWorksetTests(unittest.TestCase):
         self.assertEqual(1, result["privacy_reviews"])
         self.assertFalse(result["file_mutations"])
 
-    def test_review_is_append_only_and_does_not_update_model_or_file(self):
+    def test_corrected_classification_stores_preview_without_manual_path(self):
+        result, cursor = self.submit_target_review(None, "employment_documents")
+        expected = result["effective_target_proposal"]["suggested_target_path"]
+        self.assertIn("/Werk & Loopbaan/Arbeidsdocumenten/", expected)
+        self.assertEqual(expected, result["proposed_target_path"])
+        self.assertEqual(expected, cursor.execute.call_args.args[1][19])
+
+    def submit_target_review(self, path, family):
         connection = mock.MagicMock()
         connection.__enter__.return_value = connection
         cursor = connection.cursor.return_value.__enter__.return_value
@@ -846,8 +869,8 @@ class DashboardWorksetTests(unittest.TestCase):
         )
         row = {
             "file_id": 1, "content_group_id": uuid.uuid4(), "content_sha256": "a" * 64,
-            "filename": "vacature.docx", "extension": "docx",
-            "path": "/volume1/data/Documenten/CV & Sollicitaties/UWV/vacature.docx",
+            "filename": "ambtseed.pdf", "extension": "pdf",
+            "path": "/volume1/data/Persoonlijk/Actief/Werk & Loopbaan/ambtseed.pdf",
             "size_bytes": 42, "workset_status": "active", "category": None,
             "document_family": None, "lifecycle": None,
         }
@@ -861,13 +884,17 @@ class DashboardWorksetTests(unittest.TestCase):
             result = self.dashboard.create_workset_review({
                 "file_id": 1, "idempotency_key": str(uuid.uuid4()),
                 "decision": "accepted", "corrected_category_code": "work_career",
-                "corrected_document_family_code": "vacancies",
-                "proposed_target_path": "/volume1/data/Persoonlijk/Actief//Werk/file.pdf",
+                "corrected_document_family_code": family,
+                "proposed_target_path": path,
             })
+        self.assertEqual(str(review_id), result["review_id"])
+        return result, cursor
+
+    def test_review_is_append_only_and_does_not_update_model_or_file(self):
+        result, cursor = self.submit_target_review("/volume1/data/Persoonlijk/Actief//Werk/file.pdf", "vacancies")
         sql = cursor.execute.call_args_list[0].args[0]
         self.assertIn("INSERT INTO public.document_review_events", sql)
         self.assertNotIn("UPDATE", sql)
-        self.assertEqual(str(review_id), result["review_id"])
         self.assertFalse(result["file_mutations"])
         self.assertFalse(result["model_updates"])
         self.assertEqual("accepted", result["decision"])

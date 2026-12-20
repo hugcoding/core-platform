@@ -78,6 +78,10 @@ SELECT v.file_id, v.content_group_id, v.content_sha256,
        CASE WHEN v.lifecycle_reviewed_at IS NOT NULL
             THEN 'human_review' ELSE 'workset_policy' END AS lifecycle_basis,
        CASE
+         WHEN review.decision = 'accepted' AND review.proposed_target_path IS NULL
+              AND (review.corrected_category_code, review.corrected_document_family_code)
+                  IS DISTINCT FROM (review.proposal_category_code, review.proposal_document_family_code)
+           THEN 'classification_path_mismatch'
          WHEN v.target_path_decision = 'accepted' AND v.target_path_reviewed_at IS NOT NULL
            THEN 'human_review'
          WHEN v.lifecycle_aligned_proposed_path ~ '^/volume1/data/Persoonlijk/(Actief|Inactief)/'
@@ -85,6 +89,8 @@ SELECT v.file_id, v.content_group_id, v.content_sha256,
          ELSE 'zone_fallback'
        END AS target_path_basis
 FROM public.v_document_workset_path_review v
+LEFT JOIN public.v_latest_document_review review
+  ON review.file_id = v.file_id AND review.review_type = 'target_path'
 JOIN public.files f ON f.id = v.file_id AND f.deleted_at IS NULL
 LEFT JOIN public.v_workset_current_physical_location location ON location.file_id = v.file_id
 JOIN public.content_groups g ON g.id = v.content_group_id
@@ -203,6 +209,9 @@ def inspect_candidates(limit: int, minimum_free_bytes: int) -> Tuple[List[dict],
     for row in copy_rows("SELECT * FROM ({}) q LIMIT {}".format(CANDIDATES, limit * 5)):
         if len(eligible) >= limit:
             break
+        if row.get("target_path_basis") == "classification_path_mismatch":
+            blocked.append({**row, "blocked_reason": "classification_path_mismatch"})
+            continue
         item = ensure_taxonomy_subdirectory_target(complete_directory_target(dict(row)))
         item["size_bytes"] = int(item["size_bytes"])
         available_copies = int(item["available_copies"])

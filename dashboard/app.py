@@ -1699,10 +1699,15 @@ def controlled_execution_candidates(conn) -> tuple[list[dict[str, Any]], list[di
                 "kind": "personal_migration",
             },
         })
-    corrective_targets = {int(row["file_id"]): row["target_path"] for row in mapped_personal}
+    stale_ids = {int(row["file_id"]) for row in inventory
+                 if row.get("target_path_basis") == "classification_path_mismatch"}
+    corrective_targets = {int(row["file_id"]): row["target_path"] for row in mapped_personal
+                          if int(row["file_id"]) not in stale_ids}
     if leader_ids:
         leader_candidates = [row for row in inventory if int(row["file_id"]) in leader_ids]
         for row in leader_candidates:
+            if int(row["file_id"]) in stale_ids:
+                continue
             correction = ensure_taxonomy_subdirectory_target(complete_directory_target(dict(row)))
             corrective_targets[int(correction["file_id"])] = correction["target_path"]
     flat_files = query_all(conn, """
@@ -1726,7 +1731,7 @@ def controlled_execution_candidates(conn) -> tuple[list[dict[str, Any]], list[di
     direct_corrections: dict[int, dict[str, Any]] = {}
     for file_row in flat_files:
         file_id = int(file_row["file_id"])
-        if file_id in corrective_targets:
+        if file_id in corrective_targets or file_id in stale_ids:
             continue
         correction = build_flat_file_correction(file_row)
         if correction:
@@ -1743,6 +1748,9 @@ def controlled_execution_candidates(conn) -> tuple[list[dict[str, Any]], list[di
     classification_blocked: list[dict[str, Any]] = []
     approved_personal: list[dict[str, Any]] = []
     for candidate in [*mapped_personal, *direct_corrections.values()]:
+        if candidate.get("target_path_basis") == "classification_path_mismatch":
+            classification_blocked.append({**candidate, "blocked_reason": "classification_path_mismatch"})
+            continue
         if candidate.get("effective_lifecycle") == "deletion_review" or candidate.get("target_path_basis") == "human_review":
             approved_personal.append(candidate)
             continue
@@ -1813,6 +1821,8 @@ def controlled_execution_candidates(conn) -> tuple[list[dict[str, Any]], list[di
         if previous:
             item["reinventory_status"] = (previous.get("latest_details") or {}).get("reinventory_status")
             item["controlled_item_id"] = previous.get("controlled_item_id")
+    # Show conflicting reviews first in the limited preview.
+    classification_blocked.sort(key=lambda item: item["blocked_reason"] != "classification_path_mismatch")
     return ready, classification_blocked + blocked + unavailable + held
 
 
@@ -1836,7 +1846,7 @@ def controlled_execution_queue_preview():
                 "reinventory_status": item.get("reinventory_status"),
                 "controlled_item_id": str(item.get("controlled_item_id")) if item.get("controlled_item_id") else None}
                 for item in blocked if item.get("blocked_reason") in
-                ("classification_review_required", "target_collision", "source_size_changed", "source_missing", "source_unavailable", "previous_execution_blocked")][:50],
+                ("classification_path_mismatch", "classification_review_required", "target_collision", "source_size_changed", "source_missing", "source_unavailable", "previous_execution_blocked")][:50],
             "writes_enabled": review_writes_enabled(), "file_mutations": False}
 
 
@@ -3505,6 +3515,12 @@ def create_workset_review(payload: dict[str, Any] = Body(...)):
                 **(proposal.get("proposal_evidence") or {}),
                 **similarity_evidence,
             }
+            # Keep the original proposal for audit. Persist the preview separately
+            # when a classification correction changes the intended destination.
+            if decision == "accepted" and not proposed_path and (
+                category != proposal["category_code"] or family != proposal["document_family_code"]
+            ):
+                proposed_path = selected_proposal["suggested_target_path"]
             if filename_proposal:
                 base_target = proposed_path or selected_proposal["suggested_target_path"]
                 proposed_path = target_with_filename(base_target, str(filename_proposal["normalized"]))
@@ -3564,12 +3580,7 @@ def create_workset_review(payload: dict[str, Any] = Body(...)):
                     raise HTTPException(status_code=409, detail="idempotency key belongs to another review")
         effective_proposal = proposal
         if decision == "accepted" and family and category:
-            effective_proposal = propose_target({
-                **row,
-                "accepted_category": category,
-                "accepted_document_family": family,
-                "accepted_lifecycle": effective_lifecycle["effective_lifecycle"],
-            })
+            effective_proposal = selected_proposal
         invalidate_target_path_reference_cache()
         return {
             "status": "stored", "review_id": str(created[0]), "created_at": iso(created[1]),
