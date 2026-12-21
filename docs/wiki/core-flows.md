@@ -7,6 +7,10 @@ review- en apply-stappen blijven leidend.
 
 ## Ingest en operationele metadata
 
+Dit diagram beschrijft de download-only baseline. De [bidirectionele proef met
+Cloud Sync en Microsoft Graph Delta](../project/onedrive-graph-delta.md) is beperkt
+tot `SyncTest`. De Graph-koppeling met CORE is een voorstel.
+
 OneDrive blijft de gebruiksvriendelijke werklaag. Synology Cloud Sync brengt de
 geselecteerde documenten read-only de CORE-importstroom in. Scanner en watcher
 zijn twee verschillende signaleringsmechanismen; Redis ontkoppelt signalering van
