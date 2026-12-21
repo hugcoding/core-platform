@@ -52,7 +52,8 @@ en classificatiedata staan in
 De actuele OneDrive-werkset wordt los van de historische NAS-data beoordeeld.
 Bekijk [SCRUM-76 OneDrive-baseline en golden-recordreview](scrum-76-onedrive-baseline.md)
 voor bronautoriteit, exacte matching, ruimtebesparingsbovengrenzen en de veilige
-reviewflow.
+reviewflow. De [proef met Microsoft Graph Delta en Cloud Sync](onedrive-graph-delta.md)
+beschrijft de aparte bidirectionele test en de voorgestelde bronherkenning.
 
 Statische documentdatums worden generiek en append-only opgeslagen, los van
 `metadata.created_at`. Bekijk [SCRUM-69 Datum-evidence en provenance](scrum-69-date-evidence.md)
