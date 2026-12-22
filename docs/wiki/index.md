@@ -1,4 +1,4 @@
-# NAS Metadata Platform Wiki
+# CORE Wiki
 
 Deze wiki wordt automatisch gegenereerd door de documentatiegenerator.
 

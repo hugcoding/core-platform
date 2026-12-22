@@ -2,7 +2,7 @@ from tools.docs.io_utils import read_text, code_block
 
 
 def page_index():
-    return """# NAS Metadata Platform Wiki
+    return """# CORE Wiki
 
 Deze wiki wordt automatisch gegenereerd door de documentatiegenerator.
 

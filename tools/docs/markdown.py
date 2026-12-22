@@ -18,7 +18,7 @@ def read_file(root, relative_path):
 
 
 def page_index():
-    return """# NAS Metadata Platform Wiki
+    return """# CORE Wiki
 
 Deze wiki wordt automatisch gegenereerd.
 
