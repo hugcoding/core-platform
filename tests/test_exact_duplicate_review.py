@@ -20,6 +20,9 @@ class ExactDuplicateReviewTests(unittest.TestCase):
             def mount(self, *args, **kwargs): pass
             def get(self, *args, **kwargs): return lambda function: function
             def post(self, *args, **kwargs): return lambda function: function
+            def put(self, *args, **kwargs): return lambda function: function
+            def middleware(self, *args, **kwargs): return lambda function: function
+            def include_router(self, *args, **kwargs): pass
 
         class FakeHTTPException(RuntimeError):
             def __init__(self, status_code, detail):
@@ -34,6 +37,7 @@ class ExactDuplicateReviewTests(unittest.TestCase):
         responses.Response = lambda **kwargs: kwargs
         staticfiles = types.ModuleType("fastapi.staticfiles"); staticfiles.StaticFiles = lambda **kwargs: kwargs
         modules = {"psycopg2": mock.MagicMock(), "redis": mock.MagicMock(), "fastapi": fastapi,
+                   "dashboard.finance": types.SimpleNamespace(router=object(), finance_boundary=mock.Mock()),
                    "fastapi.responses": responses, "fastapi.staticfiles": staticfiles}
         with mock.patch.dict(sys.modules, modules):
             cls.dashboard = importlib.import_module("dashboard.app")

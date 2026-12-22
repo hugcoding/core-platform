@@ -591,6 +591,54 @@ class DateEvidencePersistenceTests(unittest.TestCase):
 
 
 class EmptyGoldenGroupTests(unittest.TestCase):
+    def test_last_member_leaves_history_intact_for_delete_and_missing_path(self):
+        for event in ("DELETE", "UPSERT"):
+            with self.subTest(event=event), mock.patch.object(
+                metadata_worker.os.path, "exists", return_value=False
+            ):
+                cursor = mock.Mock()
+                cursor.fetchone.side_effect = [
+                    {"id": 42, "content_sha256": "abc", "size_bytes": 17},
+                    {"id": "group", "golden_file_id": 42},
+                ]
+                cursor.fetchall.return_value = []
+                metadata_worker.process_event(cursor, {"event": event, "path": "/volume1/data/test.txt"})
+                calls = [call.args for call in cursor.execute.call_args_list]
+                self.assertIn("deleted_at = NOW()", calls[0][0])
+                self.assertEqual(["DELETED", "GOLDEN_GROUP_REMOVED"],
+                                 [args[1][2] for args in calls if "INSERT INTO file_events" in args[0]])
+                updates = [args for args in calls if "UPDATE content_groups" in args[0]]
+                self.assertEqual(1, len(updates))
+                self.assertIn("golden_file_id = NULL", updates[0][0])
+                self.assertIn("selection_status = 'inactive'", updates[0][0])
+                self.assertEqual(("group",), updates[0][1])
+                deletes = [args for args in calls if "DELETE FROM" in args[0]]
+                self.assertEqual([("DELETE FROM content_group_members WHERE content_group_id = %s",
+                                   ("group",))], deletes)
+
+    def test_repeated_retirement_does_not_write_another_event(self):
+        cursor = mock.Mock()
+        cursor.fetchone.return_value = {"id": "group", "golden_file_id": None}
+        cursor.fetchall.return_value = []
+        metadata_worker.recompute_golden_group(cursor, "abc", 17, "scanner")
+        for call in cursor.execute.call_args_list:
+            self.assertTrue(call.args[0].strip().startswith("SELECT"))
+
+    def test_return_and_remaining_duplicate_reuse_the_same_group(self):
+        for previous, expected in ((None, "GOLDEN_RECORD_SELECTED"), (42, "GOLDEN_RECORD_CHANGED")):
+            with self.subTest(previous=previous):
+                cursor = mock.Mock()
+                cursor.fetchone.return_value = {"id": "group", "golden_file_id": previous}
+                cursor.fetchall.return_value = [dict(file_id=43, path="/new.txt", size_bytes=17,
+                                                    created_at=None, updated_at=None)]
+                with mock.patch.object(metadata_worker, "insert_file_event") as log:
+                    metadata_worker.recompute_golden_group(cursor, "abc", 17, "scanner")
+                calls = [call.args for call in cursor.execute.call_args_list]
+                self.assertFalse(any("INSERT INTO content_groups" in args[0] for args in calls))
+                update, = [args[1] for args in calls if "UPDATE content_groups" in args[0]]
+                self.assertEqual((43, "single_source", "group"), (update[0], update[3], update[-1]))
+                self.assertEqual(expected, log.call_args.kwargs["event_type"])
+
     def test_empty_group_recomputation_is_ignored_without_golden_event(self):
         cursor = mock.Mock()
 
