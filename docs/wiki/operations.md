@@ -109,6 +109,42 @@ Runtime-status toont afzonderlijk de laatste full scan, intervalscan en interval
  LIMIT 10;"
 ```
 
+### SCRUM-188 — Laatste bestand van een inhoudsgroep
+
+Bij verwijdering van het laatste actieve lid bewaart de metadata-worker de
+groeps-ID en de verwijzingen vanuit beoordelingen en levenscyclusbesluiten.
+De groep krijgt `selection_status = 'inactive'`, zonder `golden_file_id` of
+actieve leden. De score en selectiedatum beschrijven de laatste selectie.
+Het bestaande event `GOLDEN_GROUP_REMOVED` markeert het einde van die selectie.
+Bij terugkeer van dezelfde SHA-256 en bestandsgrootte gebruikt de worker de
+groep opnieuw. Het dashboard telt alleen groepen met een hoofdbestand.
+
+**Handmatige uitrol na review** — Controleer de databaseback-up en de
+doeldatabase van de worker. Voer vanuit de NAS-stack eerst de migratie uit
+op de juiste database. Stel `DB_USER` en `DB_NAME` in de shell in op de
+gecontroleerde waarden van de worker.
+
+```bash
+/usr/local/bin/docker exec -i postgres psql -X -v ON_ERROR_STOP=1 -U "${DB_USER:?}" -d "${DB_NAME:?}" < database/migrations/20261222_inactive_content_groups.sql &&
+/usr/local/bin/docker compose up -d --no-deps --build metadata_worker dashboard &&
+core runtime health &&
+core runtime status
+```
+
+Stop bij de eerste fout. Controleer de heartbeat van de metadata-worker,
+het dashboard en beide Redis-streams. Test met een proefbestand dat een
+verwijdering `files.deleted_at` vult en terugkeer de groeps-ID behoudt.
+De rollback in `database/migrations/rollback/` weigert zodra er inactieve
+groepen zijn. Laat het schema dan staan en herstel de software vooruit.
+
+**Bestaande DLQ** — Bewaar de bericht-ID's. Controleer eerst of de scanroots
+bereikbaar zijn. Vergelijk per geraakt pad de actuele NAS-metadata met de
+index en voer een gecontroleerde reconciliatie uit. Een oud DELETE-bericht
+kan inmiddels naar een hersteld bestand wijzen. Speel dit nooit blind af.
+Controleer na verwerking per pad de actieve of verwijderde status, de
+groepsleden en de historie. Ruim alleen aantoonbaar afgehandelde berichten
+op na goedkeuring. De migratie zelf verwerkt geen oude berichten.
+
 ### Realtime watcher controleren
 
 ```bash

@@ -251,6 +251,14 @@ def recompute_golden_group(cur, content_sha256, size_bytes, source):
     if size_bytes <= 0:
         # Empty files remain inventoried; the migration audits legacy cleanup.
         return
+    # Serialize changes to an existing group before reading its active members.
+    cur.execute(
+        """SELECT id, golden_file_id
+           FROM content_groups
+           WHERE content_sha256 = %s AND size_bytes = %s FOR UPDATE""",
+        (content_sha256, size_bytes),
+    )
+    existing = cur.fetchone()
     cur.execute(
         """SELECT id AS file_id, path, size_bytes, created_at, updated_at
            FROM files
@@ -262,16 +270,16 @@ def recompute_golden_group(cur, content_sha256, size_bytes, source):
         (content_sha256, size_bytes),
     )
     candidates = cur.fetchall()
-    cur.execute(
-        """SELECT id, golden_file_id
-           FROM content_groups
-           WHERE content_sha256 = %s AND size_bytes = %s""",
-        (content_sha256, size_bytes),
-    )
-    existing = cur.fetchone()
     if not candidates:
-        if existing:
-            cur.execute("DELETE FROM content_groups WHERE id = %s", (existing["id"],))
+        if existing and existing["golden_file_id"] is not None:
+            # Reviews and lifecycle events refer to this stable identity.
+            cur.execute(
+                """UPDATE content_groups
+                   SET golden_file_id = NULL, selection_status = 'inactive', updated_at = NOW()
+                   WHERE id = %s""",
+                (existing["id"],),
+            )
+            cur.execute("DELETE FROM content_group_members WHERE content_group_id = %s", (existing["id"],))
             insert_file_event(
                 cur,
                 file_id=existing["golden_file_id"],
@@ -337,7 +345,7 @@ def recompute_golden_group(cur, content_sha256, size_bytes, source):
             cur,
             file_id=golden["file_id"],
             candidate_file_id=old_golden,
-            event_type="GOLDEN_RECORD_CHANGED" if existing else "GOLDEN_RECORD_SELECTED",
+            event_type="GOLDEN_RECORD_CHANGED" if old_golden is not None else "GOLDEN_RECORD_SELECTED",
             source=source,
             score=golden["selection_score"],
             level=confidence,
@@ -857,7 +865,7 @@ def process_event(cur, data):
         group for group in (old_group, (content_sha256, size_bytes))
         if group and group[0]
     }
-    for group_sha256, group_size in affected_groups:
+    for group_sha256, group_size in sorted(affected_groups):
         recompute_golden_group(
             cur,
             group_sha256,
