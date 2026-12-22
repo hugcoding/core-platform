@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import redis
 import psycopg2
 
+from core.metadata.temporary_files import is_temporary_file
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("scanner")
 
@@ -301,6 +303,11 @@ def reconcile_missing(scan_id, session_id=None, root_scope=None, threshold=None)
         pattern = SIGNATURE_PREFIX + root_scope.rstrip("/") + "/" + "*"
 
     for key in r.scan_iter(match=pattern, count=1000):
+        path = key[len(SIGNATURE_PREFIX):]
+        if is_temporary_file(path):
+            # Retire only the cached signature, never emit a synthetic DELETE.
+            r.delete(key)
+            continue
         raw = r.get(key)
         signature, last_seen_scan, missing_scans = parse_file_state(raw)
 
@@ -314,7 +321,6 @@ def reconcile_missing(scan_id, session_id=None, root_scope=None, threshold=None)
             r.set(key, encode_file_state(signature, last_seen_scan, missing_scans))
             continue
 
-        path = key[len(SIGNATURE_PREFIX):]
         r.xadd(STREAM_KEY, {
             "event": "DELETE",
             "path": path,
@@ -407,7 +413,7 @@ def _scan_roots(
             for filename in files:
                 path = os.path.join(root, filename)
 
-                if should_skip_path(path):
+                if should_skip_path(path) or is_temporary_file(filename):
                     continue
 
                 try:
@@ -589,7 +595,7 @@ def run_hash_backfill(source):
                ORDER BY id""",
             (list(FULL_HASH_EXTENSIONS), source, source.rstrip("/") + "/%"),
         )
-        paths = [row[0] for row in cur.fetchall()]
+        paths = [row[0] for row in cur.fetchall() if not is_temporary_file(row[0])]
     pipe = r.pipeline(transaction=False)
     requested_at = utc_now()
     for path in paths:

@@ -108,6 +108,30 @@ class WatcherTests(unittest.TestCase):
         self.assertFalse(watcher.publish("UPSERT", "/volume1/photo/@eaDir/thumb.jpg"))
         self.assertEqual([], watcher.r.events)
 
+    def test_temporary_notifications_leave_no_redis_state(self):
+        handler = watcher.CoreEventHandler()
+        for name in ("a.pdf.CrSwap", "a.crdownload", "a.TMP", "a.part", "~$report.xlsx"):
+            event = mock.Mock(is_directory=False, src_path="/volume1/data/" + name,
+                              dest_path="/volume1/data/next.tmp")
+            for callback in (handler.on_created, handler.on_modified, handler.on_closed,
+                             handler.on_deleted, handler.on_moved):
+                callback(event)
+        self.assertEqual([], watcher.r.events)
+        self.assertEqual({}, watcher.r.values)
+        self.assertEqual({}, watcher.r.hashes)
+
+    def test_atomic_save_rechecks_only_visible_name_even_during_debounce(self):
+        final = os.path.normpath("/volume1/data/reports.tmp/document.pdf")
+        temp = final + ".crswap"
+        handler = watcher.CoreEventHandler()
+        watcher.publish("UPSERT", final)
+        for src, dst in ((final, temp), (temp, final)):
+            handler.on_moved(mock.Mock(is_directory=False, src_path=src, dest_path=dst))
+        self.assertEqual(3, len(watcher.r.events))
+        for _, payload in watcher.r.events:
+            self.assertEqual(("UPSERT", final), (payload["event"], payload["path"]))
+            self.assertNotIn("old_path", payload)
+
     def test_startup_schedules_each_allowed_root_for_recovery(self):
         watcher.WATCH_ROOTS = (
             os.path.join(watcher.SCAN_ROOT, "data"),
