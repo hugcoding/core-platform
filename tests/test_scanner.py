@@ -1,3 +1,4 @@
+import os
 import sys
 import types
 import unittest
@@ -136,6 +137,41 @@ class ScannerStateTests(unittest.TestCase):
         self.assertIn(key, scanner.r.values)
         self.assertEqual([], scanner.r.events)
 
+    def test_temporary_files_are_not_counted_cached_or_published(self):
+        root = os.path.normpath("/volume1/data")
+        folder = os.path.join(root, "reports.tmp")
+        names = ["a.pdf.CrSwap", "a.crdownload", "a.TMP", "a.part", "~$report.xlsx",
+                 "report.pdf", "draft.tmp.pdf"]
+
+        def walk(*args, **kwargs):
+            dirs = ["reports.tmp"]
+            yield root, dirs, []
+            if dirs:
+                yield folder, [], names
+
+        with (
+            mock.patch.object(scanner.os, "walk", side_effect=walk),
+            mock.patch.object(scanner.os, "stat", return_value=types.SimpleNamespace(
+                st_mtime=1, st_size=2, st_ino=3,
+            )),
+        ):
+            for full in (True, False):
+                with self.subTest(full=full):
+                    scanner.r = FakeRedis()
+                    result = scanner._scan_roots([root], "scan", None, full_sweep=full)
+                    self.assertEqual((2, 2, 0, 0), result)
+                    expected = {os.path.join(folder, name) for name in ("report.pdf", "draft.tmp.pdf")}
+                    self.assertEqual(expected, {event["path"] for _, event in scanner.r.events})
+                    self.assertEqual({scanner.SIGNATURE_PREFIX + path for path in expected},
+                                     set(scanner.r.scan_iter(scanner.SIGNATURE_PREFIX + "*")))
+
+    def test_legacy_temporary_signature_expires_without_delete_event(self):
+        key = scanner.SIGNATURE_PREFIX + "/volume1/data/report.pdf.crswap"
+        scanner.r.set(key, scanner.encode_file_state("sig", "previous", missing_scans=1))
+        self.assertEqual((0, 0), scanner.reconcile_missing("new"))
+        self.assertNotIn(key, scanner.r.values)
+        self.assertEqual([], scanner.r.events)
+
     def test_interval_roots_rotate_persistently(self):
         roots = ["/volume1/a", "/volume1/b"]
 
@@ -244,6 +280,7 @@ class ScannerStateTests(unittest.TestCase):
         cursor.fetchall.return_value = [
             ("/volume1/backup/Documents/a.pdf",),
             ("/volume1/backup/Documents/b.docx",),
+            ("/volume1/backup/Documents/~$b.docx",),
         ]
         connection = mock.MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor

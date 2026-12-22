@@ -145,6 +145,30 @@ Controleer na verwerking per pad de actieve of verwijderde status, de
 groepsleden en de historie. Ruim alleen aantoonbaar afgehandelde berichten
 op na goedkeuring. De migratie zelf verwerkt geen oude berichten.
 
+### SCRUM-189 — Tijdelijke bestanden
+
+Scanner en watcher delen het bestandsfilter in `core/metadata/temporary_files.py`.
+Het negeert bestandsnamen die beginnen met `~$` of eindigen op `.crswap`,
+`.crdownload`, `.tmp` of `.part`, ongeacht hoofdletters. Een map zoals
+`rapporten.tmp` blijft scanbaar en `rapport.tmp.pdf` blijft een normaal bestand.
+
+Bij een hernoeming tussen een tijdelijke en een normale naam laat de watcher
+de worker direct het normale pad controleren. Zo wordt ook de definitieve
+versie na snel opslaan geregistreerd. De scanner verwijdert bij reconciliatie
+oude tijdelijke Redis-signaturen zonder DELETE-bericht. Bestaande database-
+registraties vereisen afzonderlijke controle.
+
+Na de merge zijn beide images opnieuw te bouwen vanuit de NAS-stack.
+
+```bash
+/usr/local/bin/docker compose up -d --no-deps --build scanner watcher
+core runtime health
+core runtime status
+```
+
+Controleer beide heartbeats en test in een proefmap of een bestand met
+achtervoegsel `.crswap` pas onder zijn definitieve naam in de index verschijnt.
+
 ### Realtime watcher controleren
 
 ```bash

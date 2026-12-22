@@ -11,6 +11,8 @@ import redis
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
+from core.metadata.temporary_files import is_temporary_file
+
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("watcher")
@@ -143,11 +145,20 @@ def schedule_startup_recovery():
 
 def publish(event, path, old_path=None):
     path = os.path.normpath(path)
-    if should_skip_path(path):
+    temporary_move = event == "MOVE" and old_path and (
+        is_temporary_file(old_path) or is_temporary_file(path)
+    )
+    if temporary_move:
+        # Recheck the visible side of an atomic save, even during debounce.
+        # The worker handles a missing source and a replacement at the same path.
+        if is_temporary_file(path):
+            path = os.path.normpath(old_path)
+        event, old_path = "UPSERT", None
+    if should_skip_path(path) or is_temporary_file(path):
         return False
 
     dedupe_key = f"{DEBOUNCE_PREFIX}{event}:{path}"
-    if not r.set(dedupe_key, "1", nx=True, ex=DEBOUNCE_SECONDS):
+    if not r.set(dedupe_key, "1", nx=not temporary_move, ex=DEBOUNCE_SECONDS):
         return False
 
     payload = {
