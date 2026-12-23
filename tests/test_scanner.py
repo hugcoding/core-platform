@@ -60,8 +60,22 @@ class FakeRedis:
         return []
 
 
+class IndexSnapshotTests(unittest.TestCase):
+    def test_snapshot_uses_delimited_prefixes_and_active_rows(self):
+        with mock.patch.object(scanner, "get_db") as db:
+            cursor = db.return_value.cursor.return_value.__enter__.return_value
+            cursor.__iter__.return_value = [("/data/a.txt", 1, 2, 3, 4)]
+            self.assertEqual({"/data/a.txt": (1, 2, 3, 4)},
+                             scanner.load_active_index(["/data/", "/backup_a%"]))
+            query, params = cursor.execute.call_args.args
+            self.assertIn("deleted_at IS NULL", query)
+            self.assertEqual(2, query.count("starts_with(path, %s)"))
+            self.assertEqual(("/data/", "/backup_a%/"), params)
+
+
 class ScannerStateTests(unittest.TestCase):
     def setUp(self):
+        self.index = self.enterContext(mock.patch.object(scanner, "load_active_index", return_value={}))
         self.original_redis = scanner.r
         self.original_threshold = scanner.MISSING_SCAN_THRESHOLD
         self.original_roots = scanner.SCAN_ROOTS
@@ -72,6 +86,65 @@ class ScannerStateTests(unittest.TestCase):
         scanner.r = self.original_redis
         scanner.MISSING_SCAN_THRESHOLD = self.original_threshold
         scanner.SCAN_ROOTS = self.original_roots
+
+    def test_full_scan_repairs_index_despite_cache_then_only_refreshes_cache(self):
+        root = "/volume1/data"
+        path = os.path.join(root, "example.txt")
+        key = scanner.SIGNATURE_PREFIX + path
+        scanner.changed(path, "1:2:3", "previous")
+        with (
+            mock.patch.object(scanner.os, "walk", return_value=[(root, [], ["example.txt"])]),
+            mock.patch.object(scanner.os.path, "isdir", return_value=True),
+            mock.patch.object(scanner.os, "stat", return_value=types.SimpleNamespace(
+                st_size=2, st_mtime=1, st_ino=3, st_dev=4)),
+            mock.patch.object(scanner, "session_call") as session,
+        ):
+            for name, row, count in [
+                ("gap", None, 1), ("stale", (2, 1, 3, 5), 1),
+                ("cold", (2, 1, 3, 4), 0), ("repeat", (2, 1, 3, 4), 0),
+            ]:
+                self.index.return_value = {path: row} if row else {}
+                if name == "cold":
+                    scanner.r.delete(key)
+                self.assertEqual((1, count, 0, 0), scanner._scan_roots(
+                    [root], name, "session", full_sweep=True))
+                self.assertEqual(("1:2:3", name, 0), scanner.parse_file_state(scanner.r.get(key)))
+                session.assert_any_call("SELECT increment_jobs_enqueued(%s, %s)", ("session", count))
+        self.assertEqual(["UPSERT", "UPSERT"], [job["event"] for _, job in scanner.r.events])
+
+    def test_missing_database_path_without_signature_and_cache_only_orphan(self):
+        root = "/volume1/data"
+        path = root + "/missing.txt"
+        self.index.return_value = {path: (), root + "/import/finance/private.xml": (),
+                                   root + "/draft.crswap": ()}
+        scanner.changed(root + "/orphan.txt", "sig", "old")
+        with (
+            mock.patch.object(scanner.os, "walk", return_value=[]),
+            mock.patch.object(scanner.os.path, "isdir", return_value=True),
+        ):
+            self.assertEqual((0, 0, 1, 0), scanner._scan_roots([root], "one", None, full_sweep=True))
+            self.assertIsNone(scanner.r.get(scanner.SIGNATURE_PREFIX + root + "/orphan.txt"))
+            self.assertEqual((0, 0, 1, 1), scanner._scan_roots([root], "two", None, full_sweep=True))
+        self.assertEqual([("DELETE", path, root)], [
+            (job["event"], job["path"], job["scan_root"]) for _, job in scanner.r.events])
+
+    def test_snapshot_failure_aborts_before_cache_changes(self):
+        self.index.side_effect = RuntimeError("offline")
+        with self.assertRaises(RuntimeError):
+            scanner._scan_roots(["/volume1/data"], "scan", None, full_sweep=True)
+        self.assertFalse(scanner.r.values)
+        self.assertFalse(scanner.r.events)
+
+    def test_unavailable_root_blocks_missing_reconciliation(self):
+        self.index.return_value = {"/volume1/data/missing.txt": ()}
+        with (
+            mock.patch.object(scanner.os, "walk", return_value=[]),
+            mock.patch.object(scanner.os.path, "isdir", return_value=False),
+            self.assertRaises(OSError),
+        ):
+            scanner._scan_roots(["/volume1/data"], "scan", None, full_sweep=True)
+        self.assertFalse(scanner.r.events)
+        self.assertNotIn(scanner.LAST_FULL_SCAN_KEY, scanner.r.values)
 
     def test_unchanged_file_is_marked_seen_without_new_event(self):
         path = "/volume1/share/file.txt"
@@ -87,11 +160,11 @@ class ScannerStateTests(unittest.TestCase):
         key = scanner.SIGNATURE_PREFIX + path
         scanner.r.set(key, scanner.encode_file_state("10:20:30", "scan-1"))
 
-        checked, deleted = scanner.reconcile_missing("scan-2")
+        checked, deleted = scanner.reconcile_missing("scan-2", unseen={path})
         self.assertEqual((1, 0), (checked, deleted))
         self.assertEqual([], scanner.r.events)
 
-        checked, deleted = scanner.reconcile_missing("scan-3")
+        checked, deleted = scanner.reconcile_missing("scan-3", unseen={path})
         self.assertEqual((1, 1), (checked, deleted))
         self.assertNotIn(key, scanner.r.values)
         self.assertEqual("DELETE", scanner.r.events[0][1]["event"])
@@ -104,7 +177,7 @@ class ScannerStateTests(unittest.TestCase):
             scanner.encode_file_state("10:20:30", "scan-1", missing_scans=1),
         )
 
-        scanner.reconcile_missing("scan-2", session_id="session-7")
+        scanner.reconcile_missing("scan-2", unseen={path}, session_id="session-7")
 
         self.assertEqual("session-7", scanner.r.events[0][1]["scan_session_id"])
 
@@ -112,19 +185,19 @@ class ScannerStateTests(unittest.TestCase):
         path = "/volume1/share/current.txt"
         scanner.changed(path, "10:20:30", "scan-current")
 
-        checked, deleted = scanner.reconcile_missing("scan-current")
+        checked, deleted = scanner.reconcile_missing("scan-current", unseen={path})
 
         self.assertEqual((0, 0), (checked, deleted))
         self.assertEqual([], scanner.r.events)
 
-    def test_interval_update_preserves_full_sweep_state(self):
+    def test_interval_update_preserves_full_id_but_resets_absence(self):
         path = "/volume1/share/file.txt"
         key = scanner.SIGNATURE_PREFIX + path
         scanner.r.set(key, scanner.encode_file_state("old", "full-1", missing_scans=1))
 
         self.assertTrue(scanner.changed(path, "new", "interval-9", full_sweep=False))
 
-        self.assertEqual(("new", "full-1", 1), scanner.parse_file_state(scanner.r.get(key)))
+        self.assertEqual(("new", "full-1", 0), scanner.parse_file_state(scanner.r.get(key)))
 
     def test_interval_scan_never_reconciles_missing_files(self):
         path = "/volume1/share/missing.txt"
@@ -151,8 +224,9 @@ class ScannerStateTests(unittest.TestCase):
 
         with (
             mock.patch.object(scanner.os, "walk", side_effect=walk),
+            mock.patch.object(scanner.os.path, "isdir", return_value=True),
             mock.patch.object(scanner.os, "stat", return_value=types.SimpleNamespace(
-                st_mtime=1, st_size=2, st_ino=3,
+                st_mtime=1, st_size=2, st_ino=3, st_dev=4,
             )),
         ):
             for full in (True, False):
@@ -168,7 +242,7 @@ class ScannerStateTests(unittest.TestCase):
     def test_legacy_temporary_signature_expires_without_delete_event(self):
         key = scanner.SIGNATURE_PREFIX + "/volume1/data/report.pdf.crswap"
         scanner.r.set(key, scanner.encode_file_state("sig", "previous", missing_scans=1))
-        self.assertEqual((0, 0), scanner.reconcile_missing("new"))
+        self.assertEqual((0, 0), scanner.reconcile_missing("new", unseen=set()))
         self.assertNotIn(key, scanner.r.values)
         self.assertEqual([], scanner.r.events)
 
@@ -246,6 +320,7 @@ class ScannerStateTests(unittest.TestCase):
 
         checked, deleted = scanner.reconcile_missing(
             "current",
+            unseen={inside, outside},
             root_scope="/volume1/data",
             threshold=1,
         )
@@ -347,6 +422,7 @@ class ScannerStateTests(unittest.TestCase):
     def test_full_reconciliation_is_scoped_to_scanned_roots(self):
         calls = []
         with (
+            mock.patch.object(scanner.os.path, "isdir", return_value=True),
             mock.patch.object(scanner.os, "walk", return_value=[]),
             mock.patch.object(
                 scanner,

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import redis
 import psycopg2
 
+from core.finance.privacy import protected_path
 from core.metadata.temporary_files import is_temporary_file
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -93,7 +94,7 @@ def get_db():
 
 
 def session_call(query, params=(), fetch=False):
-    """Run scan bookkeeping without making PostgreSQL a scanner dependency."""
+    """Run scan bookkeeping independently of the required full-scan snapshot."""
     try:
         with get_db().cursor() as cur:
             cur.execute(query, params)
@@ -279,11 +280,10 @@ def encode_file_state(signature, scan_id, missing_scans=0):
 
 def changed(path, signature, scan_id, full_sweep=True):
     key = SIGNATURE_PREFIX + path
-    old_signature, last_full_sweep, missing_sweeps = parse_file_state(r.get(key))
+    old_signature, last_full_sweep, _ = parse_file_state(r.get(key))
     if full_sweep:
         last_full_sweep = scan_id
-        missing_sweeps = 0
-    r.set(key, encode_file_state(signature, last_full_sweep, missing_sweeps))
+    r.set(key, encode_file_state(signature, last_full_sweep))
     return old_signature != signature
 
 
@@ -294,35 +294,64 @@ def mark_seen(path, scan_id):
         r.set(key, encode_file_state(signature, scan_id))
 
 
-def reconcile_missing(scan_id, session_id=None, root_scope=None, threshold=None):
+def load_active_index(roots):
+    """One bounded snapshot. Never interpret database failure as an empty index."""
+    if not roots:
+        return {}
+    prefixes = [root.rstrip("/") + "/" for root in roots]
+    filters = " OR ".join("starts_with(path, %s)" for _ in prefixes)
+    with get_db().cursor() as cur:
+        cur.execute(
+            "SELECT path, size_bytes, modified_at_fs, inode, filesystem_device "
+            "FROM public.files WHERE deleted_at IS NULL AND (" + filters + ")",
+            tuple(prefixes),
+        )
+        return {row[0]: row[1:] for row in cur}
+
+
+def reconcile_missing(scan_id, *, unseen, session_id=None, root_scope=None, threshold=None):
     checked = 0
     deleted = 0
     threshold = MISSING_SCAN_THRESHOLD if threshold is None else max(1, threshold)
-    pattern = SIGNATURE_PREFIX + "*"
-    if root_scope:
-        pattern = SIGNATURE_PREFIX + root_scope.rstrip("/") + "/" + "*"
-
-    for key in r.scan_iter(match=pattern, count=1000):
+    prefix = root_scope.rstrip("/") + "/" if root_scope else ""
+    candidates = {path for path in unseen if path.startswith(prefix)}
+    # Redis SCAN may repeat keys. Only PostgreSQL can supply DELETE candidates.
+    for key in r.scan_iter(match=SIGNATURE_PREFIX + prefix + "*", count=1000):
         path = key[len(SIGNATURE_PREFIX):]
-        if is_temporary_file(path):
-            # Retire only the cached signature, never emit a synthetic DELETE.
-            r.delete(key)
+        if not path.startswith(prefix) or path in candidates:
             continue
-        raw = r.get(key)
-        signature, last_seen_scan, missing_scans = parse_file_state(raw)
+        if parse_file_state(r.get(key))[1] != scan_id:
+            r.delete(key)
 
-        if signature is None or last_seen_scan == scan_id:
+    for path in sorted(candidates):
+        if (posixpath.normpath(path) != path or should_skip_path(path)
+                or is_temporary_file(path) or protected_path(path)):
+            continue
+        key = SIGNATURE_PREFIX + path
+        signature, last_seen_scan, missing_scans = parse_file_state(r.get(key))
+        if last_seen_scan == scan_id:
+            continue
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            mark_seen(path, scan_id)
+            continue
+        else:
+            mark_seen(path, scan_id)
             continue
 
         checked += 1
         missing_scans += 1
 
         if missing_scans < threshold:
-            r.set(key, encode_file_state(signature, last_seen_scan, missing_scans))
+            r.set(key, encode_file_state(signature or "missing", scan_id, missing_scans))
             continue
 
         r.xadd(STREAM_KEY, {
             "event": "DELETE",
+            "scan_root": root_scope or "",
             "path": path,
             "source": "polling_scanner",
             "ts": utc_now(),
@@ -395,7 +424,11 @@ def _scan_roots(
     discovered = 0
     enqueued = 0
 
+    index = load_active_index(roots) if full_sweep else {}
+    unseen = set(index)
     for root_base in roots:
+        if protected_path(root_base):
+            continue
         root_started = time.time()
         root_discovered = 0
         root_enqueued = 0
@@ -408,14 +441,16 @@ def _scan_roots(
                 if d not in IGNORE_NAMES
                 and not d.startswith(IGNORE_PREFIXES)
                 and not should_skip_path(os.path.join(root, d))
+                and not protected_path(os.path.join(root, d))
             ]
 
             for filename in files:
                 path = os.path.join(root, filename)
 
-                if should_skip_path(path) or is_temporary_file(filename):
+                if should_skip_path(path) or is_temporary_file(filename) or protected_path(path):
                     continue
 
+                unseen.discard(path)
                 try:
                     st = os.stat(path)
                 except FileNotFoundError:
@@ -438,7 +473,11 @@ def _scan_roots(
                     refresh_lock()
                 sig = file_signature(path, st)
 
-                if not changed(path, sig, scan_id, full_sweep=full_sweep):
+                needs_upsert = changed(path, sig, scan_id, full_sweep=full_sweep)
+                if full_sweep:
+                    observed = (st.st_size, int(st.st_mtime), st.st_ino, st.st_dev)
+                    needs_upsert = index.get(path) != observed
+                if not needs_upsert:
                     continue
 
                 r.xadd(STREAM_KEY, {
@@ -464,12 +503,15 @@ def _scan_roots(
         )
 
     if full_sweep:
+        if any(not os.path.isdir(root) for root in roots):
+            raise OSError("Scan root unavailable before reconciliation")
         scopes = [reconcile_scope] if reconcile_scope else roots
         results = [
             reconcile_missing(
                 scan_id,
                 session_id=session_id,
                 root_scope=scope,
+                unseen=unseen,
                 threshold=missing_threshold,
             )
             for scope in scopes

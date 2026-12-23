@@ -145,6 +145,30 @@ Controleer na verwerking per pad de actieve of verwijderde status, de
 groepsleden en de historie. Ruim alleen aantoonbaar afgehandelde berichten
 op na goedkeuring. De migratie zelf verwerkt geen oude berichten.
 
+### SCRUM-190 — Automatische reconciliatie bij een volledige scan
+
+Elke volledige scan leest de actieve PostgreSQL-registraties voor de gescande mappen.
+Bij een ontbrekende registratie of een verschil in grootte, wijzigingstijd (seconden),
+inode of apparaatnummer ontvangt de metadata-worker een UPSERT, ook als Redis actueel is.
+Bij een juiste registratie herstelt de scanner alleen de Redis-signatuur.
+Intervalscans blijven op Redis werken en tellen geen afwezigheid.
+
+Een op de NAS ontbrekend pad met een actieve registratie in PostgreSQL telt ook zonder Redis-sleutel
+mee voor de afwezigheidsdrempel (standaard twee volledige scans). De scanner en worker
+controleren het pad opnieuw voor een logische verwijdering volgens SCRUM-188.
+De historie blijft behouden. CORE verwijdert geen fysieke bestanden.
+Losse verouderde cachevermeldingen leiden nooit zelfstandig tot een DELETE.
+Finance en tijdelijke bestanden vallen buiten dit herstel. Bij een mislukte databaselezing
+of afgebroken mapwandeling start geen verwijdercontrole.
+
+Na de merge bouw je op de NAS vanuit `/volume1/docker/nas-stack` de services opnieuw
+met `/usr/local/bin/docker compose up -d --no-deps --build metadata_worker scanner`.
+Er is geen schemamigratie nodig. Vraag in CORE Pulse een volledige scan aan, wacht
+tot de worker bij is en controleer de scantellingen, openstaande berichten en DLQ.
+Herhaal de scan om de afwezigheidsdrempel te bereiken. Controleer na verwerking
+met een volgende scan of dezelfde afwijkingen wegblijven. Een lege wachtrij alleen
+bewijst geen volledige index. Bestaande DLQ-berichten worden niet opnieuw afgespeeld.
+
 ### SCRUM-189 — Tijdelijke bestanden
 
 Scanner en watcher delen het bestandsfilter in `core/metadata/temporary_files.py`.
