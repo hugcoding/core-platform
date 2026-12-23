@@ -644,6 +644,16 @@ def process_event(cur, data):
         return
 
     if "delete" in event:
+        if data.get("source") == "polling_scanner":
+            root = data.get("scan_root")
+            if root and not os.path.isdir(root):
+                raise OSError("Reconciliation root unavailable")
+            try:
+                os.lstat(path)
+            except FileNotFoundError:
+                pass
+            else:
+                return  # Reappeared while queued, including broken symlinks.
         cur.execute("""
             UPDATE files SET
                 deleted_at = NOW(),

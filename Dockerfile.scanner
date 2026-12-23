@@ -1,5 +1,6 @@
 FROM nas-base:v1
 WORKDIR /app
 COPY scanner.py .
+COPY core/finance/privacy.py ./core/finance/
 COPY core/metadata/temporary_files.py ./core/metadata/
 CMD ["python3", "scanner.py"]

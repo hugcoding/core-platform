@@ -303,6 +303,18 @@ class ProcessCursor:
 
 
 class MutationPersistenceTests(unittest.TestCase):
+    def test_scanner_delete_rechecks_returned_file_and_unavailable_root(self):
+        cursor = mock.Mock()
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "returned.txt"
+            path.touch()
+            job = {"source": "polling_scanner", "event": "DELETE",
+                   "path": str(path), "scan_root": root}
+            metadata_worker.process_event(cursor, job)
+        with self.assertRaises(OSError):
+            metadata_worker.process_event(cursor, job)
+        cursor.execute.assert_not_called()
+
     def process_upsert(self, cursor, path="/volume1/photos/new.jpg", stat_side_effect=None):
         file_stat = types.SimpleNamespace(st_size=100, st_mtime=200, st_ino=1234, st_dev=99)
         stat_effect = stat_side_effect or (lambda candidate_path: file_stat)
