@@ -63,6 +63,55 @@ class DashboardWorksetTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, modules):
             cls.dashboard = importlib.import_module("dashboard.app")
 
+    def test_reconciliation_counts_require_matching_finished_session(self):
+        client = mock.Mock()
+        scan = dict(id="abc", status="finished", files_discovered=4, jobs_enqueued=2)
+        report = dict(discovered=4, new=1, changed=0, cache_only=1, evicted=0,
+                      absent=2, deletes=1, unverified=0)
+        client.get.return_value = self.dashboard.json.dumps(dict(report, path="private"))
+        self.assertEqual(report, self.dashboard.reconciliation_counts(client, scan))
+        client.get.assert_called_once_with("scanner:reconciliation:abc")
+        for invalid in [None, "bad", "{}", self.dashboard.json.dumps(dict(report, new=0))]:
+            client.get.return_value = invalid
+            self.assertIsNone(self.dashboard.reconciliation_counts(client, scan))
+        client.reset_mock()
+        self.assertIsNone(self.dashboard.reconciliation_counts(client, dict(scan, status="failed")))
+        client.get.assert_not_called()
+
+    def test_overview_keeps_full_scans_after_eight_interval_scans(self):
+        app = self.dashboard
+        client = mock.Mock()
+        client.type.return_value = "none"
+        client.xinfo_groups.return_value = [dict(name="metadata_group", pending=0, lag=0)]
+        client.get.return_value = None
+        with (
+            mock.patch.object(app, "db_connect") as connect,
+            mock.patch.object(app, "redis_connect", return_value=client),
+            mock.patch.object(app, "query_one", return_value={"available": False}),
+            mock.patch.object(app, "query_all", return_value=[
+                dict(id="latest", status="running"), dict(id="previous", status="finished"),
+            ]) as full,
+            mock.patch.object(app, "heartbeat_service", return_value={"state": "healthy"}),
+            mock.patch.object(app, "host_metrics", return_value={}),
+            mock.patch.object(app, "latest_classifier_progress", return_value={}),
+        ):
+            cur = connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+            cur.description = [types.SimpleNamespace(name="type")]
+            cur.fetchall.return_value = [("interval",)] * 8
+            payload = app.overview()
+        self.assertEqual([], payload["errors"])
+        self.assertIn("WHERE type = 'full' ORDER BY started_at DESC LIMIT 2", full.call_args.args[1])
+        self.assertEqual("interval", payload["latest_scan"]["type"])
+        self.assertEqual(["latest", "previous"], [s["id"] for s in payload["full_scans"]])
+        client.get.assert_called_once_with("scanner:reconciliation:previous")
+
+    def test_metadata_backlog_excludes_acknowledged_history(self):
+        client = mock.Mock()
+        client.xinfo_groups.return_value = [dict(name="metadata_group", pending=3, lag=7)]
+        self.assertEqual(10, self.dashboard.metadata_backlog(client, "scan_stream"))
+        client.xinfo_groups.return_value[0]["lag"] = None
+        self.assertIsNone(self.dashboard.metadata_backlog(client, "scan_stream"))
+
     def test_dashboard_connection_disables_jit_without_changing_transaction_mode(self):
         with mock.patch.object(self.dashboard.psycopg2, "connect") as connect:
             connection = self.dashboard.db_connect()

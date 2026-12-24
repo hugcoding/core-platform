@@ -145,6 +145,32 @@ Controleer na verwerking per pad de actieve of verwijderde status, de
 groepsleden en de historie. Ruim alleen aantoonbaar afgehandelde berichten
 op na goedkeuring. De migratie zelf verwerkt geen oude berichten.
 
+### SCRUM-191 — Reconciliatie in CORE Pulse
+
+Open CORE Pulse en kijk boven **Recente scans**. Het paneel vergelijkt de twee laatste
+volledige scans, ook na meerdere intervalscans. De cijfers tonen de situatie tijdens
+de scan. De verwerkingsteller en de wachtrijen veranderen daarna nog.
+
+- **Ontbreekt in index** en **Afwijkende metadata** leiden tot UPSERT-opdrachten.
+- **Alleen cache hersteld** telt herstelde signaturen bij correcte registraties.
+  **Cache opgeschoond** telt verouderde sleutels buiten de actuele inventaris.
+- **Afwezig op NAS** bevat ook paden waarvoor de drempel is bereikt.
+  **Logische verwijderopdrachten** is daardoor een deel van dat aantal.
+- **Niet gecontroleerd** vraagt om controle van toegangsrechten en een nieuwe scan.
+- Polling en realtime tonen per metadatagroep de som van onbevestigde en nog niet
+  opgehaalde berichten. Deze aantallen en de DLQ gelden voor alle scans samen.
+
+Wacht op verwerking en lege wachtrijen. Kies bij **Controlescan nodig** via
+**Instellingen** voor **Volledige scan aanvragen**. Een meting geldt alleen voor
+de gescande mappen. Een eerdere scan zonder detailtellers verschijnt met streepjes.
+De scanner bewaart alleen aantallen per sessie gedurende 30 dagen in Redis.
+
+Na de merge en de gebruikelijke Git-pull op de NAS bouw je vanuit
+`/volume1/docker/nas-stack` met
+`/usr/local/bin/docker compose up -d --no-deps --build dashboard scanner`.
+Er is geen schemamigratie nodig. Controleer de dashboard-health en scanner-heartbeat,
+ververs Pulse en vergelijk de eerste volledige scan met de scan erna.
+
 ### SCRUM-190 — Automatische reconciliatie bij een volledige scan
 
 Elke volledige scan leest de actieve PostgreSQL-registraties voor de gescande mappen.

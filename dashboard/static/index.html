@@ -9,6 +9,14 @@
     <article class="panel"><div class="section-title"><h3>Classificatie</h3><span id="classifierState">pilot</span></div><div class="progress"><i id="progress"></i></div><div class="progress-label"><strong id="progressPct">—</strong><span id="progressCount">—</span></div></article>
     <article class="panel"><div class="section-title"><h3>NAS</h3><span>resources</span></div><div id="host" class="host"></div></article>
   </section>
+  <section class="panel reconciliation" aria-labelledby="reconTitle">
+    <div class="section-title"><h3 id="reconTitle">Reconciliatie</h3><span>NAS � Redis � PostgreSQL</span></div>
+    <div class="recon-head"><strong id="reconStatus" role="status">Metingen ophalen�</strong><span id="reconTime"></span></div>
+    <div id="reconCounts"></div>
+    <div id="reconQueues"></div>
+    <p id="reconAdvice"></p>
+    <div id="reconPrevious"></div>
+  </section>
   <section class="grid"><article class="panel span2"><div class="section-title"><h3>Recente scans</h3><span id="scanHint">interval roots roteren</span></div><div class="table-wrap"><table><thead><tr><th>Type</th><th>Status</th><th>Gestart</th><th>Gevonden</th><th>Jobs</th></tr></thead><tbody id="scans"></tbody></table></div></article>
   <article class="panel"><div class="section-title"><h3>Queues</h3><span>runtime</span></div><div id="queues" class="stats"></div></article>
   <article class="panel"><div class="section-title"><h3>Shortcuts</h3><span>workspace</span></div><nav><a href="/corefinance">Finance <b>&rarr;</b></a><a href="/coreworkset">Actieve werkset <b>→</b></a><a href="http://192.168.68.105:8000/wiki/">Documentatie <b>↗</b></a><a href="https://hugohoogendoorn.atlassian.net">Jira <b>↗</b></a><a href="https://github.com/hugcoding/core-platform">GitHub <b>↗</b></a></nav></article></section>
@@ -24,4 +32,4 @@
   <label><span>Gemiste scan</span><select id="missedPolicy"><option value="next_window">Volgende nacht</option><option value="run_immediately">Direct uitvoeren</option></select></label>
   <label><span>Scanvenster (min.)</span><input id="fullScanWindow" type="number" min="5" max="180"></label>
 </div><div id="scanRuntime" class="runtime-box"></div><p id="settingsMessage" class="muted"></p><div class="dialog-actions"><button type="button" id="resetSettings" class="button">Standaardwaarden</button><button type="button" id="requestFullScan" class="button">Volledige scan aanvragen</button><button type="submit" class="button primary">Opslaan</button></div></form></dialog>
-<script src="/coredashboard/assets/app.js"></script></body></html>
+<script src="/coredashboard/assets/reconciliation.js"></script><script src="/coredashboard/assets/app.js"></script></body></html>
