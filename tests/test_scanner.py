@@ -110,6 +110,9 @@ class ScannerStateTests(unittest.TestCase):
                     [root], name, "session", full_sweep=True))
                 self.assertEqual(("1:2:3", name, 0), scanner.parse_file_state(scanner.r.get(key)))
                 session.assert_any_call("SELECT increment_jobs_enqueued(%s, %s)", ("session", count))
+                report = scanner.json.loads(scanner.r.get("scanner:reconciliation:session"))
+                self.assertEqual((name == "gap", name == "stale", name == "cold"),
+                                 (report["new"], report["changed"], report["cache_only"]))
         self.assertEqual(["UPSERT", "UPSERT"], [job["event"] for _, job in scanner.r.events])
 
     def test_missing_database_path_without_signature_and_cache_only_orphan(self):
@@ -124,7 +127,10 @@ class ScannerStateTests(unittest.TestCase):
         ):
             self.assertEqual((0, 0, 1, 0), scanner._scan_roots([root], "one", None, full_sweep=True))
             self.assertIsNone(scanner.r.get(scanner.SIGNATURE_PREFIX + root + "/orphan.txt"))
-            self.assertEqual((0, 0, 1, 1), scanner._scan_roots([root], "two", None, full_sweep=True))
+            with mock.patch.object(scanner, "session_call"):
+                self.assertEqual((0, 0, 1, 1), scanner._scan_roots([root], "two", "two", full_sweep=True))
+            report = scanner.json.loads(scanner.r.get("scanner:reconciliation:two"))
+            self.assertEqual((1, 1), (report["absent"], report["deletes"]))
         self.assertEqual([("DELETE", path, root)], [
             (job["event"], job["path"], job["scan_root"]) for _, job in scanner.r.events])
 

@@ -309,7 +309,7 @@ def load_active_index(roots):
         return {row[0]: row[1:] for row in cur}
 
 
-def reconcile_missing(scan_id, *, unseen, session_id=None, root_scope=None, threshold=None):
+def reconcile_missing(scan_id, *, unseen, session_id=None, root_scope=None, threshold=None, report=None):
     checked = 0
     deleted = 0
     threshold = MISSING_SCAN_THRESHOLD if threshold is None else max(1, threshold)
@@ -322,6 +322,8 @@ def reconcile_missing(scan_id, *, unseen, session_id=None, root_scope=None, thre
             continue
         if parse_file_state(r.get(key))[1] != scan_id:
             r.delete(key)
+            if report is not None:
+                report["evicted"] += 1
 
     for path in sorted(candidates):
         if (posixpath.normpath(path) != path or should_skip_path(path)
@@ -336,9 +338,13 @@ def reconcile_missing(scan_id, *, unseen, session_id=None, root_scope=None, thre
         except FileNotFoundError:
             pass
         except OSError:
+            if report is not None:
+                report["unverified"] += 1
             mark_seen(path, scan_id)
             continue
         else:
+            if report is not None:
+                report["unverified"] += 1
             mark_seen(path, scan_id)
             continue
 
@@ -425,6 +431,7 @@ def _scan_roots(
     enqueued = 0
 
     index = load_active_index(roots) if full_sweep else {}
+    report = dict(new=0, changed=0, cache_only=0, evicted=0, unverified=0)
     unseen = set(index)
     for root_base in roots:
         if protected_path(root_base):
@@ -454,13 +461,16 @@ def _scan_roots(
                 try:
                     st = os.stat(path)
                 except FileNotFoundError:
+                    report["unverified"] += 1
                     continue
                 except PermissionError:
+                    report["unverified"] += 1
                     if full_sweep:
                         mark_seen(path, scan_id)
                     logger.warning("Permission denied: %s", path)
                     continue
                 except Exception as e:
+                    report["unverified"] += 1
                     if full_sweep:
                         mark_seen(path, scan_id)
                     logger.warning("stat failed: %s err=%s", path, e)
@@ -476,6 +486,12 @@ def _scan_roots(
                 needs_upsert = changed(path, sig, scan_id, full_sweep=full_sweep)
                 if full_sweep:
                     observed = (st.st_size, int(st.st_mtime), st.st_ino, st.st_dev)
+                    if path not in index:
+                        report["new"] += 1
+                    elif index[path] != observed:
+                        report["changed"] += 1
+                    elif needs_upsert:
+                        report["cache_only"] += 1
                     needs_upsert = index.get(path) != observed
                 if not needs_upsert:
                     continue
@@ -512,6 +528,7 @@ def _scan_roots(
                 session_id=session_id,
                 root_scope=scope,
                 unseen=unseen,
+                report=report,
                 threshold=missing_threshold,
             )
             for scope in scopes
@@ -522,6 +539,12 @@ def _scan_roots(
         missing, deleted = 0, 0
 
     if session_id:
+        if full_sweep and scan_type == "full":
+            report.update(absent=missing, deletes=deleted, discovered=discovered)
+            try:
+                r.set(f"scanner:reconciliation:{session_id}", json.dumps(report), ex=30 * 86400)
+            except Exception:
+                logger.warning("Could not publish reconciliation counts", exc_info=True)
         session_call("SELECT increment_files_discovered(%s, %s)", (session_id, discovered))
         session_call("SELECT increment_jobs_enqueued(%s, %s)", (session_id, enqueued + deleted))
         session_call("SELECT finish_scan_session(%s)", (session_id,))

@@ -454,6 +454,38 @@ def request_full_scan():
     return {"status": "requested" if created else "already_requested", "requested_at": requested_at}
 
 
+def reconciliation_counts(client, scan):
+    """Only expose validated counters belonging to this completed full scan."""
+    if scan["status"] != "finished":
+        return None
+    fields = ("new", "changed", "cache_only", "evicted", "unverified", "absent", "deletes", "discovered")
+    try:
+        counts = json.loads(client.get(f"scanner:reconciliation:{scan['id']}") or "null")
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(counts, dict) or any(
+        type(counts.get(k)) is not int or counts[k] < 0 for k in fields
+    ):
+        return None
+    if (counts["discovered"] != scan["files_discovered"]
+            or counts["deletes"] > counts["absent"]
+            or counts["new"] + counts["changed"] + counts["cache_only"] > counts["discovered"]
+            or counts["new"] + counts["changed"] + counts["deletes"] != scan["jobs_enqueued"]):
+        return None
+    return {key: counts[key] for key in fields}
+
+
+def metadata_backlog(client, stream):
+    # XLEN includes acknowledged history. Read only the metadata consumer group.
+    try:
+        for group in client.xinfo_groups(stream):
+            if group["name"] == "metadata_group" and group.get("lag") is not None:
+                return group["pending"] + group["lag"]
+    except redis.exceptions.ResponseError:
+        pass
+    return None
+
+
 @app.get("/api/v1/overview")
 def overview():
     errors: list[str] = []
@@ -461,6 +493,7 @@ def overview():
     metrics: dict[str, Any] = {}
     latest_scan: dict[str, Any] = {}
     recent_scans: list[dict[str, Any]] = []
+    full_scans = []
     try:
         with db_connect() as conn:
             metrics = query_one(conn, """
@@ -483,6 +516,14 @@ def overview():
                 columns = [item.name for item in cur.description]
                 recent_scans = [{key: iso(value) for key, value in zip(columns, row)} for row in cur.fetchall()]
                 latest_scan = recent_scans[0] if recent_scans else {}
+            full_scans = [
+                {key: iso(value) for key, value in row.items()}
+                for row in query_all(conn, """
+                    SELECT id::text AS id, status, started_at, finished_at, files_discovered,
+                           jobs_enqueued, jobs_processed
+                    FROM scan_sessions WHERE type = 'full' ORDER BY started_at DESC LIMIT 2
+                """)
+            ]
             if query_one(conn, "SELECT to_regclass('public.workset_ai_jobs') IS NOT NULL AS available")["available"]:
                 ai_counts = query_all(conn, """
                     SELECT status, count(*) AS job_count FROM public.workset_ai_jobs GROUP BY status
@@ -519,12 +560,14 @@ def overview():
         if os.getenv('CORE_FINANCE_ENABLED','false').lower() == 'true':
             services.append(heartbeat_service(client, 'finance_ingest_worker'))
         metrics.update(
-            polling_queue=redis_key_size(client, "scan_stream"),
-            realtime_queue=redis_key_size(client, "scan_stream_realtime"),
+            polling_queue=metadata_backlog(client, "scan_stream"),
+            realtime_queue=metadata_backlog(client, "scan_stream_realtime"),
             dlq=redis_key_size(client, "scan_stream_dlq"),
             dirty_roots=redis_key_size(client, "scanner:dirty_roots"),
             deferred_roots=redis_key_size(client, "scanner:deferred_roots"),
         )
+        for scan in full_scans:
+            scan["counts"] = reconciliation_counts(client, scan)
     except Exception as exc:
         errors.append(f"redis: {type(exc).__name__}")
         services.append({"name": "redis", "state": "degraded", "detail": "queue unavailable"})
@@ -533,7 +576,7 @@ def overview():
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(), "overall": overall,
         "services": services, "metrics": {key: iso(value) for key, value in metrics.items()},
-        "latest_scan": latest_scan, "recent_scans": recent_scans,
+        "latest_scan": latest_scan, "recent_scans": recent_scans, "full_scans": full_scans,
         "classifier": latest_classifier_progress(), "host": host_metrics(), "errors": errors,
     }
 
