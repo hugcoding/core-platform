@@ -28,7 +28,48 @@ def sample(message='synthetic',count=1,description='SYNTHETIC CANARY',amount='12
     {entry*count}</Stmt></BkToCstmrStmt></Document>'''.encode()
 
 
+def with_summary(source, fields):
+    return source.replace(b'</Acct>', b'</Acct><TxsSummry>'+fields+b'</TxsSummry>')
+
+
+def with_period(start, end):
+    period = f'<FrToDt><FrDtTm>{start}</FrDtTm><ToDtTm>{end}</ToDtTm></FrToDt>'
+    return sample().replace(b'<Acct>', period.encode()+b'<Acct>')
+
+
 class ParserTests(unittest.TestCase):
+    def test_summary_counts_entries_once_and_checks_each_side(self):
+        source = sample(count=2).replace(b'DBIT', b'CRDT', 1).replace(b'12.34', b'2.30', 1)
+        source = source.replace(b'</TxDtls>', b'</TxDtls><TxDtls/>')
+        fields = (b'<TtlNtries><NbOfNtries>2</NbOfNtries><Sum>14.64</Sum>'
+                  b'<TtlNetNtryAmt>10.04</TtlNetNtryAmt><CdtDbtInd>DBIT</CdtDbtInd></TtlNtries>'
+                  b'<TtlCdtNtries><NbOfNtries>1</NbOfNtries><Sum>2.30</Sum></TtlCdtNtries>'
+                  b'<TtlDbtNtries><Sum>12.34</Sum></TtlDbtNtries>')
+        self.assertEqual(2, len(parse(with_summary(source, fields)).entries))
+        for old, new, code in [
+                (b'>2<', b'>9<', 'entry_count_mismatch'),
+                (b'>1<', b'>0<', 'entry_count_mismatch'),
+                (b'>2<', b'>2.0<', 'invalid_entry_count'),
+                (b'14.64', b'10.04', 'summary_amount_mismatch'),
+                (b'10.04', b'14.64', 'summary_amount_mismatch'),
+                (b'2.30', b'2.31', 'summary_amount_mismatch'),
+                (b'12.34', b'NaN', 'invalid_summary_amount'),
+                (b'DBIT', b'CRDT', 'summary_direction_mismatch'),
+                (b'<Sum>', b'<Sum>0</Sum><Sum>', 'ambiguous_field')]:
+            with self.subTest(old=old), self.assertRaisesRegex(ImportErrorCode, '^'+code+'$'):
+                parse(with_summary(source, fields.replace(old, new)))
+
+    def test_period_uses_local_booking_day_inclusive(self):
+        start, end = '2026-09-01T00:00:00+02:00', '2026-09-01T23:59:59+02:00'
+        source = with_period(start, end).replace(b'<ValDt><Dt>2026-09-01', b'<ValDt><Dt>2026-08-31')
+        self.assertEqual(1, len(parse(source).entries))
+        for left, right in [(end, start), (start, end[:-6]), ('2026-02-30T00:00:00+02:00', end)]:
+            with self.assertRaisesRegex(ImportErrorCode, '^invalid_statement_period$'):
+                parse(with_period(left, right))
+        for day in (b'2026-08-31', b'2026-09-02'):
+            with self.assertRaisesRegex(ImportErrorCode, '^booking_outside_period$'):
+                parse(source.replace(b'<BookgDt><Dt>2026-09-01', b'<BookgDt><Dt>'+day))
+
     def test_decimal_direction_and_locator(self):
         p=parse(sample(count=2))
         self.assertEqual(['-12.34','-12.34'],[e.amount for e in p.entries])
@@ -364,6 +405,21 @@ class IntegrationTests(unittest.TestCase):
         source=sample().replace(NS.encode(),b'unsupported')
         result=self.import_file(source)
         self.assertEqual('rejected',result['status']);self.assertTrue(self.import_file(source)['replay'])
+
+    def test_05_invalid_second_statement_rejects_whole_file_once(self):
+        second = with_summary(sample(), b'<TtlNtries><NbOfNtries>2</NbOfNtries></TtlNtries>')
+        source = sample(description='UNIQUE ATOMIC TEST').split(b'</Stmt>')[0] + b'</Stmt>' + second[second.index(b'<Stmt>'):]
+        with self.admin.cursor() as cur:
+            query = '''SELECT (SELECT count(*) FROM finance.finance_transactions),
+                              (SELECT count(*) FROM finance.finance_import_records),
+                              (SELECT count(*) FROM finance.finance_import_batches),
+                              (SELECT count(*) FROM finance.finance_import_events)'''
+            cur.execute(query)
+            transactions, records, batches, events = cur.fetchone()
+            self.assertEqual({'status':'rejected', 'reason_code':'entry_count_mismatch'}, self.import_file(source))
+            self.assertEqual({'status':'rejected', 'replay':True}, self.import_file(source))
+            cur.execute(query)
+            self.assertEqual((transactions, records, batches+1, events+2), cur.fetchone())
 
     def test_06_failed_commit_publishes_nothing(self):
         from core.finance.store import connection,import_bytes
