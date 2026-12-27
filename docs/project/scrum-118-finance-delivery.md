@@ -60,6 +60,9 @@ Geen productiegegevens kopiëren naar testomgeving. Geen migratie uitvoeren in g
 | I08 / 129,153 | Crash vóór commit, na commit vóór ack, lease verlopen | Geen half gepubliceerd feit; retry retourneert bestaande uitkomst; stale lease kan niet committen. |
 | L01 / 129 | Onbekend profiel, corrupte header, source-changed | Rejected, nul gepubliceerde transacties, foutcode zonder inhoud. |
 | L02 / 129 | Eén foutieve rij; bestandstotalen inconsistent | Geen partial als totalen falen; atomaire afwijzing. |
+| L02a / 129 | CAMT.053.001.02 met `FrToDt` | Controleer beide tijdstippen en hun volgorde. De lokale boekingsdag valt inclusief tussen de grensdagen. De valutadatum mag afwijken. |
+| L02b / 129 | `TxsSummry` per afschrift | Tel geboekte `Ntry` eenmaal, ook bij meerdere details. Vergelijk aanwezige aantallen en absolute bedragen voor totaal, credit en debet. Controleer ook het opgegeven nettobedrag en de richting bij een niet-nul saldo. |
+| L02c / 129 | Tweede afschrift wijkt af | Eén batch met `received` en `rejected`, geen importregels of boekingen. Herhaling geeft dezelfde status. Ontbrekende optionele controles blokkeren de import niet. De bestaande parsersleutel blijft behouden zodat eerder verwerkte bronnen hun historische uitkomst houden. |
 | L03 / 129 | Profiel staat partial toe; onafhankelijke ambigue rij | Correcte tellingen, volledige recordaudit en zichtbare incomplete status; resume herhaalt geen commit. |
 | L04 / 152 | Compenseer batch A terwijl B hetzelfde feit onderbouwt | Feit blijft zichtbaar via B; alle A-events blijven bestaan. |
 | L05 / 152 | Compenseer laatste bronbatch; replay oude request | Feit niet meer effectief; replay reactiveert niets. Nieuwe revision expliciet nodig. |
