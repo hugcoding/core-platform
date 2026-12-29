@@ -202,6 +202,10 @@ class IntegrationTests(unittest.TestCase):
             up=Path('database/migrations/20261025_add_finance_recognition_review.sql').read_text()
             down=Path('database/migrations/rollback/20261025_add_finance_recognition_review.sql').read_text()
             cur.execute(up);cur.execute(down);cur.execute(up)
+        with cls.admin.cursor() as cur:
+            cur.execute(Path('database/migrations/20261227_finance_event_audit.sql').read_text())
+            cur.execute(Path('database/migrations/rollback/20261227_finance_event_audit.sql').read_text())
+            cur.execute(Path('database/migrations/20261227_finance_event_audit.sql').read_text())
         app=FastAPI();app.middleware('http')(finance_boundary);app.include_router(router)
         cls.client=TestClient(app);cls.client.headers['origin']='http://testserver'
         response=cls.client.post('/api/v1/finance/session',json={'code':'synthetic-access'})
@@ -339,6 +343,47 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(duplicate['imported_at'],after['imported_at'])
         self.assertEqual('2026-09-01',after['last_transaction_date'])
 
+    def test_00_upgrade_preserves_legacy_audit_and_replay(self):
+        from core.finance.store import connection, import_bytes, event, ImportEventConflict
+        # Rehearse on the empty integration schema, rolling back all fixture DDL and data.
+        with connection(worker=True) as conn, conn.cursor() as cur:
+            cur.execute('RESET ROLE')
+            def migrate(folder):
+                sql = Path('database/migrations',folder,'20261227_finance_event_audit.sql').read_text()
+                cur.execute(sql.split('BEGIN;',1)[1].rsplit('COMMIT;',1)[0])
+            migrate('rollback')
+            import_bytes(conn,self.root/'legacy.xml',sample())
+            cur.execute('''INSERT INTO finance.finance_review_events
+                (transaction_id,actor,idempotency_key,payload_digest)
+                SELECT id,'owner',gen_random_uuid(),repeat('a',64) FROM finance.finance_transactions''')
+            cur.execute('''INSERT INTO finance.finance_duplicate_events
+                (record_id,transaction_id,decision,actor,idempotency_key,payload_digest)
+                SELECT record_id,id,'distinct','owner',gen_random_uuid(),repeat('b',64)
+                FROM finance.finance_transactions''')
+            cur.execute('SET CONSTRAINTS ALL IMMEDIATE')
+            def snapshot():
+                result = {}
+                for table in ('finance_import_events','finance_review_events','finance_duplicate_events'):
+                    cur.execute(f'SELECT * FROM finance.{table} ORDER BY id')
+                    result[table] = cur.fetchall()
+                return result
+            before = snapshot()
+            migrate('')
+            after = snapshot()
+            for table, rows in before.items():
+                self.assertTrue(rows)
+                self.assertEqual(len(rows), len(after[table]))
+                for old,new in zip(rows,after[table]):
+                    self.assertEqual(1,new['contract_version'])
+                    self.assertEqual(old,{k:new[k] for k in old})
+            cur.execute('SET LOCAL ROLE core_finance_ingest')
+            batch = before['finance_import_events'][0]['batch_id']
+            event(cur,batch,'imported',1)
+            with self.assertRaises(ImportEventConflict):
+                event(cur,batch,'imported',2)
+            self.assertEqual(after,snapshot())
+            conn.rollback()
+
     def test_01_parallel_replay_and_duplicate_multiplicity(self):
         source=sample(count=2)
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -351,6 +396,21 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual('partial',second['status']);self.assertEqual(2,second['unresolved'])
         self.assertEqual('2',self.client.get('/api/v1/finance/data').json()['totals']['total'])
 
+    def test_01_replay_requires_identical_import_decision(self):
+        from core.finance.store import connection, event, ImportEventConflict
+        with self.admin.cursor() as cur:
+            cur.execute("SELECT id FROM finance.v_import_status WHERE status='imported'")
+            batch = cur.fetchone()[0]
+        with connection(worker=True) as conn, conn.cursor() as cur:
+            event(cur, batch, 'imported', 2)
+            for change in (dict(records=3), dict(unresolved=1), dict(actor='owner'),
+                           dict(reason='changed'), dict(status='partial'), dict(batch_id=str(uuid.uuid4()))):
+                args = dict(batch_id=batch, status='imported', records=2, key=f'{batch}:imported')
+                with self.subTest(change=change), self.assertRaisesRegex(ImportEventConflict, '^idempotency_conflict$'):
+                    event(cur, **{**args, **change})
+            cur.execute("SELECT contract_version,records,length(payload_digest) AS n FROM finance.finance_import_events WHERE status='imported'")
+            self.assertEqual([dict(contract_version=2, records=2, n=64)], cur.fetchall())
+
     def test_02_review_and_rollback_keep_history_and_shared_evidence(self):
         data=self.client.get('/api/v1/finance/data').json();tid=data['transactions'][0]['id']
         request={'key':str(uuid.uuid4()),'category':'boodschappen','previous':None}
@@ -359,7 +419,26 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(200,self.client.post(endpoint,json=request).status_code)
         self.assertEqual(409,self.client.post(endpoint,json={**request,'category':'overig'}).status_code)
         self.assertEqual(409,self.client.post(endpoint,json={**request,'key':str(uuid.uuid4())}).status_code)
+        with self.admin.cursor() as cur:
+            cur.execute('SELECT review_id FROM finance.v_transactions WHERE id=%s',(tid,))
+            review_id = str(cur.fetchone()[0])
+        def correct(category):
+            return self.client.post(endpoint,json={'key':str(uuid.uuid4()),'previous':review_id,
+                                                   'category':category}).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual([200,409],sorted(pool.map(correct,('wonen','overig'))))
         pending=self.client.get('/api/v1/finance/unresolved').json()['records']
+        # A conflicting import event must also undo the source link and duplicate decision.
+        from core.finance.store import event, connection
+        conflict_key = str(uuid.uuid4())
+        with connection(worker=True) as conn, conn.cursor() as cur:
+            cur.execute("SELECT id FROM finance.v_import_status WHERE status='partial'")
+            event(cur,cur.fetchone()['id'],'partial',2,2,key='review:'+conflict_key)
+        response=self.client.post('/api/v1/finance/unresolved/'+pending[0]['id'],json={
+            'key':conflict_key,'decision':'same','transaction_id':data['transactions'][0]['id']})
+        self.assertEqual(409,response.status_code)
+        self.assertEqual({'detail':'idempotency_conflict'},response.json())
+        self.assertEqual(2,len(self.client.get('/api/v1/finance/unresolved').json()['records']))
         for i,r in enumerate(pending):
             self.assertEqual(200,self.client.post('/api/v1/finance/unresolved/'+r['id'],json={
                 'key':str(uuid.uuid4()),'decision':'same','transaction_id':data['transactions'][i]['id']}).status_code)
@@ -373,6 +452,50 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual('0',self.client.get('/api/v1/finance/data').json()['totals']['total'])
         with self.admin.cursor() as cur:
             cur.execute('SELECT count(*) FROM finance.finance_transactions');self.assertEqual(2,cur.fetchone()[0])
+            for table in ('finance_review_events', 'finance_duplicate_events'):
+                cur.execute(f'''SELECT sequence_no, contract_version, length(payload_digest)
+                                FROM finance.{table} ORDER BY sequence_no''')
+                rows = cur.fetchall()
+                self.assertTrue(rows)
+                self.assertTrue(all(version == 2 and length == 64 for _,version,length in rows))
+                self.assertEqual(len(rows), len({row[0] for row in rows}))
+
+    def test_05_racing_import_decisions_keep_one_winner(self):
+        from threading import Barrier
+        from core.finance.store import connection, event, ImportEventConflict
+        source = b'<synthetic-race/>'
+        self.import_file(source)
+        with self.admin.cursor() as cur:
+            cur.execute("""SELECT b.id FROM finance.v_import_status b JOIN finance.finance_source_documents s
+                ON s.id=b.source_id WHERE s.content_sha256=%s""",(hashlib.sha256(source).hexdigest(),))
+            batch = cur.fetchone()[0]
+        key = str(uuid.uuid4())
+        barrier = Barrier(2)
+        def write(reason):
+            try:
+                with connection(worker=True) as conn, conn.cursor() as cur:
+                    barrier.wait(timeout=5)
+                    event(cur, batch, 'rejected', reason=reason, key=key)
+                return reason
+            except ImportEventConflict:
+                return 'conflict'
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(write, ('first','second')))
+        self.assertEqual(results.count('conflict'), 1)
+        with self.admin.cursor() as cur:
+            cur.execute('SELECT reason_code FROM finance.finance_import_events WHERE idempotency_key=%s',(key,))
+            self.assertEqual([(next(x for x in results if x!='conflict'),)], cur.fetchall())
+
+    def test_02_z_audit_rollback_refuses_history(self):
+        import psycopg2
+        with self.admin.cursor() as cur:
+            try:
+                with self.assertRaisesRegex(psycopg2.Error, 'finance_audit_history_present'):
+                    cur.execute(Path('database/migrations/rollback/20261227_finance_event_audit.sql').read_text())
+            finally:
+                cur.execute('ROLLBACK')
+            cur.execute('SELECT count(*) FROM finance.finance_import_events WHERE contract_version=2')
+            self.assertGreater(cur.fetchone()[0],0)
 
     def test_03_sources_encrypted_and_api_locked(self):
         from fastapi.testclient import TestClient
@@ -390,6 +513,11 @@ class IntegrationTests(unittest.TestCase):
     def test_04_db_protection_and_populated_rollback(self):
         import psycopg2
         from core.finance.store import connection
+        with connection(worker=True) as conn, conn.cursor() as cur:
+            for table in ('finance_import_events','finance_review_events','finance_duplicate_events'):
+                cur.execute("SELECT has_table_privilege(%s,'UPDATE,DELETE,TRUNCATE') AS mutable",
+                            ('finance.'+table,))
+                self.assertFalse(cur.fetchone()['mutable'])
         for statement in ['DELETE FROM finance.finance_transactions','UPDATE finance.finance_accounts SET private_data=\'x\'',
                           'TRUNCATE finance.finance_import_events']:
             with self.assertRaises(psycopg2.Error):
