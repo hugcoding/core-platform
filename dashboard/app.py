@@ -510,9 +510,19 @@ def overview():
                 FROM files
             """)
             with conn.cursor() as cur:
-                cur.execute("""SELECT id, type, status, started_at, finished_at, files_discovered,
-                                      jobs_enqueued, jobs_processed
-                               FROM scan_sessions ORDER BY started_at DESC LIMIT 8""")
+                cur.execute("""WITH visible AS (
+                                   (SELECT * FROM scan_sessions ORDER BY started_at DESC LIMIT 8)
+                                   UNION
+                                   (SELECT * FROM scan_sessions WHERE type='hash_backfill'
+                                    ORDER BY started_at DESC LIMIT 1)
+                               )
+                               SELECT id, type, status, started_at, finished_at, files_discovered,
+                                      jobs_enqueued, jobs_processed,
+                                      to_jsonb(v)->>'backfill_source' AS backfill_source,
+                                      to_jsonb(v)->>'backfill_error' AS backfill_error,
+                                      to_jsonb(v)->>'backfill_enqueued_at' AS backfill_enqueued_at,
+                                      (to_jsonb(v)->>'backfill_failed')::integer AS backfill_failed
+                               FROM visible v ORDER BY started_at DESC""")
                 columns = [item.name for item in cur.description]
                 recent_scans = [{key: iso(value) for key, value in zip(columns, row)} for row in cur.fetchall()]
                 latest_scan = recent_scans[0] if recent_scans else {}

@@ -630,6 +630,32 @@ def persist_privacy_evidence(
         EXTRACTOR_VERSION,
     ))
 
+def fill_missing_hash(cur, path):
+    """Only enrich a still-current indexed file. Never infer a move or deletion."""
+    row = get_file_by_path(cur, path)
+    if not row or row.get("deleted_at") is not None:
+        raise ValueError("backfill_record_missing")
+    if row.get("content_sha256"):
+        return
+    before = os.stat(path)
+    if (before.st_size <= 0 or not observed_file_state_is_unchanged(
+            row, size_bytes=before.st_size, modified_at_fs=int(before.st_mtime),
+            filesystem_device=before.st_dev, inode=before.st_ino)):
+        raise ValueError("backfill_source_changed")
+    digest = hash_full_sha256(path)
+    after = os.stat(path)
+    if not digest or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+            after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
+        raise ValueError("backfill_hash_unavailable")
+    cur.execute("""UPDATE files SET content_sha256=%s, content_sha256_at=NOW()
+                   WHERE id=%s AND path=%s AND deleted_at IS NULL AND content_sha256 IS NULL
+                     AND size_bytes=%s AND modified_at_fs=%s AND filesystem_device=%s AND inode=%s""",
+                (digest, row["id"], path, before.st_size, int(before.st_mtime), before.st_dev, before.st_ino))
+    if cur.rowcount != 1:
+        raise ValueError("backfill_record_changed")
+    recompute_golden_group(cur, digest, before.st_size, "hash_backfill")
+
+
 def process_event(cur, data):
     event = str(data.get("event", "")).lower()
     path = data.get("path")
@@ -641,7 +667,11 @@ def process_event(cur, data):
     # Finance owns local parsing/registration; generic extraction must not read it.
     from core.finance.privacy import protected_path
     if protected_path(path):
+        if data.get("backfill_job"):
+            raise ValueError("backfill_source_protected")
         return
+    if data.get("backfill_job"):
+        return fill_missing_hash(cur, path)
 
     if "delete" in event:
         if data.get("source") == "polling_scanner":
@@ -923,6 +953,14 @@ def process_event(cur, data):
 
 def mark_session_job_processed(cur, data):
     session_id = data.get("scan_session_id")
+    if data.get("backfill_job"):
+        cur.execute("""SELECT 1 FROM files WHERE path=%s AND deleted_at IS NULL
+                       AND content_sha256 IS NOT NULL""", (data["path"],))
+        if not cur.fetchone():
+            raise ValueError("backfill_hash_unavailable")
+        cur.execute("SELECT public.advance_hash_backfill(%s,%s,false)",
+                    (session_id, int(data["backfill_job"])))
+        return
     if session_id:
         try:
             cur.execute("SELECT increment_jobs_processed(%s)", (session_id,))
@@ -930,6 +968,39 @@ def mark_session_job_processed(cur, data):
             # Session accounting must never turn an otherwise valid legacy
             # metadata event into a DLQ entry.
             logger.warning("Scan session update failed: %s", exc)
+
+
+def handle_message(conn, cur, source_stream, msg_id, data):
+    session_id = data.get("scan_session_id")
+    job = data.get("backfill_job")
+    if job:
+        # A delivery can be repeated after COMMIT but before Redis XACK.
+        cur.execute("""SELECT 1 FROM public.hash_backfill_results
+                       WHERE session_id=%s AND job_no=%s""", (session_id,int(job)))
+        if cur.fetchone():
+            conn.commit()
+            r.xack(source_stream, GROUP_NAME, msg_id)
+            return
+    try:
+        process_event(cur, data)
+        mark_session_job_processed(cur, data)
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        logger.error("DLQ msg=%s: %s", msg_id, exc, exc_info=True)
+        entry = {"original_id": msg_id, "original_stream": source_stream,
+                 "data": json.dumps(data), "error": str(exc), "ts": utc_now()}
+        if session_id:
+            entry["scan_session_id"] = session_id
+        if job:
+            entry["backfill_job"] = job
+        r.xadd(DLQ_STREAM, entry)
+        if job:
+            cur.execute("SELECT public.advance_hash_backfill(%s,%s,true)",
+                        (session_id, int(job)))
+            conn.commit()
+    # Never acknowledge a failed DLQ write or an uncommitted outcome.
+    r.xack(source_stream, GROUP_NAME, msg_id)
 
 
 def main():
@@ -966,22 +1037,7 @@ def main():
 
             for source_stream, msgs in resp:
                 for msg_id, data in msgs:
-                    try:
-                        process_event(cur, data)
-                        mark_session_job_processed(cur, data)
-                        conn.commit()
-                    except Exception as e:
-                        conn.rollback()
-                        logger.error("DLQ msg=%s: %s", msg_id, e, exc_info=True)
-                        r.xadd(DLQ_STREAM, {
-                            "original_id": msg_id,
-                            "original_stream": source_stream,
-                            "data": json.dumps(data),
-                            "error": str(e),
-                            "ts": utc_now(),
-                        })
-                    finally:
-                        r.xack(source_stream, GROUP_NAME, msg_id)
+                    handle_message(conn, cur, source_stream, msg_id, data)
 
     finally:
         heartbeat("stopped")

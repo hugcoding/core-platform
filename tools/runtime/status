@@ -52,6 +52,15 @@ docker exec nas-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P 
   || docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off -c "SELECT id, type, status, started_at, finished_at, files_discovered, jobs_enqueued, jobs_processed FROM public.v_scan_status LIMIT 5"' 2>/dev/null \
   || echo "scan sessions niet beschikbaar"
 
+echo "========== LAATSTE HASH-BACKFILL =========="
+for container in nas-postgres-1 postgres; do
+  docker exec "$container" sh -c 'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -P pager=off -c "$1"' sh \
+    "SELECT id, backfill_source, status, started_at, finished_at, files_discovered,
+            jobs_enqueued, jobs_processed, backfill_failed, backfill_error
+       FROM public.scan_sessions WHERE type='hash_backfill' ORDER BY started_at DESC LIMIT 1" \
+    2>/dev/null && break
+done
+
 echo
 echo "========== LOCKS =========="
 docker exec nas-redis-1 redis-cli KEYS "*lock*" 2>/dev/null || true
