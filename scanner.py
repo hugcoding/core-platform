@@ -648,40 +648,42 @@ def run_hash_backfill(source):
     scan_root = posixpath.normpath(SCAN_ROOT)
     if not source.startswith(scan_root + "/"):
         raise ValueError(f"Hash backfill source must be below {SCAN_ROOT}: {source}")
-    session_id = session_call("SELECT create_scan_session(%s)", ("hash_backfill",), fetch=True)
+    # Autocommit publishes the session before Redis can deliver any job.
+    # Never use the best-effort session_call fallback for a targeted request.
     with get_db().cursor() as cur:
-        cur.execute(
-            """SELECT path
-               FROM files
-               WHERE deleted_at IS NULL
-                 AND content_sha256 IS NULL
-                 AND LOWER(COALESCE(extension, '')) = ANY(%s)
-                 AND (path = %s OR path LIKE %s)
-               ORDER BY id""",
-            (list(FULL_HASH_EXTENSIONS), source, source.rstrip("/") + "/%"),
-        )
-        paths = [row[0] for row in cur.fetchall() if not is_temporary_file(row[0])]
-    pipe = r.pipeline(transaction=False)
-    requested_at = utc_now()
-    for path in paths:
-        pipe.xadd(
-            STREAM_KEY,
-            {
-                "event": "UPSERT",
-                "path": path,
-                "source": "hash_backfill",
-                "ts": requested_at,
-                "scan_session_id": str(session_id or ""),
-            },
-        )
-    if paths:
-        pipe.execute()
-    if session_id:
-        session_call("SELECT increment_files_discovered(%s, %s)", (session_id, len(paths)))
-        session_call("SELECT increment_jobs_enqueued(%s, %s)", (session_id, len(paths)))
-        session_call("SELECT finish_scan_session(%s)", (session_id,))
-    logger.info("Document hash backfill enqueued=%s source=%s", len(paths), source)
-    return len(paths)
+        cur.execute("""INSERT INTO scan_sessions(id,type,backfill_source)
+                       VALUES (gen_random_uuid(),'hash_backfill',%s) RETURNING id""", (source,))
+        session_id = cur.fetchone()[0]
+        queued = 0
+        phase = "selection_failed"
+        try:
+            cur.execute("""SELECT path FROM files
+                WHERE deleted_at IS NULL AND content_sha256 IS NULL AND size_bytes > 0
+                  AND LOWER(COALESCE(extension, '')) = ANY(%s)
+                  AND (path = %s OR starts_with(path, %s)) ORDER BY id""",
+                (list(FULL_HASH_EXTENSIONS), source, source + "/"))
+            paths = [path for (path,) in cur.fetchall()
+                     if not is_temporary_file(path) and not protected_path(path)]
+            cur.execute("UPDATE scan_sessions SET files_discovered=%s WHERE id=%s",
+                        (len(paths), session_id))
+            phase = "enqueue_failed"
+            requested_at = utc_now()
+            for number, path in enumerate(paths, 1):
+                if number % 100 == 0:
+                    refresh_lock()
+                    heartbeat("running")
+                # Count only confirmed XADDs, including on partial failure.
+                r.xadd(STREAM_KEY, {"event": "UPSERT", "path": path,
+                    "source": "hash_backfill", "ts": requested_at,
+                    "scan_session_id": str(session_id), "backfill_job": str(number)})
+                queued += 1
+        except Exception:
+            cur.execute("SELECT public.advance_hash_backfill(%s, queued=>%s, producer_error=>%s)",
+                        (session_id, queued, phase))
+            raise
+        cur.execute("SELECT public.advance_hash_backfill(%s, queued=>%s)", (session_id, queued))
+    logger.info("Hash backfill submitted session=%s enqueued=%s", session_id, queued)
+    return queued
 
 
 def wait_for_next_scan(seconds):

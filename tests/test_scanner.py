@@ -365,28 +365,34 @@ class ScannerStateTests(unittest.TestCase):
         ]
         connection = mock.MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        session_calls = []
-
-        def session_call(query, params=(), fetch=False):
-            session_calls.append((query, params, fetch))
-            return "session-backfill" if "create_scan_session" in query else None
-
-        with (
-            mock.patch.object(scanner, "get_db", return_value=connection),
-            mock.patch.object(scanner, "session_call", side_effect=session_call),
-        ):
+        cursor.fetchone.return_value = ("session-backfill",)
+        with mock.patch.object(scanner, "get_db", return_value=connection):
             count = scanner.run_hash_backfill("/volume1/backup/Documents")
 
         self.assertEqual(2, count)
         self.assertEqual(2, len(scanner.r.events))
         self.assertTrue(all(event[1]["source"] == "hash_backfill" for event in scanner.r.events))
         self.assertTrue(all(event[1]["scan_session_id"] == "session-backfill" for event in scanner.r.events))
-        self.assertEqual(("hash_backfill",), session_calls[0][1])
-        self.assertTrue(any("increment_jobs_enqueued" in call[0] for call in session_calls))
-        self.assertTrue(any("finish_scan_session" in call[0] for call in session_calls))
-        query, params = cursor.execute.call_args.args
+        self.assertEqual(["1","2"], [event[1]["backfill_job"] for event in scanner.r.events])
+        calls = cursor.execute.call_args_list
+        self.assertEqual(("/volume1/backup/Documents",), calls[0].args[1])
+        self.assertEqual(("session-backfill",2), calls[-1].args[1])
+        query, params = calls[1].args
         self.assertIn("content_sha256 IS NULL", query)
         self.assertEqual("/volume1/backup/Documents", params[1])
+
+    def test_hash_backfill_selection_and_partial_enqueue_failures(self):
+        for phase in ("selection_failed", "enqueue_failed"):
+            with self.subTest(phase=phase), mock.patch.object(scanner,"get_db") as db:
+                cur = db.return_value.cursor.return_value.__enter__.return_value
+                cur.fetchone.return_value = ("sid",)
+                cur.fetchall.return_value = [("/volume1/A/a.txt",),("/volume1/A/b.txt",)]
+                if phase == "selection_failed":
+                    cur.fetchall.side_effect = RuntimeError("selection")
+                with mock.patch.object(scanner.r,"xadd",side_effect=["1-0",RuntimeError("queue")]):
+                    with self.assertRaises(RuntimeError):
+                        scanner.run_hash_backfill("/volume1/A")
+                self.assertEqual(("sid",int(phase=="enqueue_failed"),phase),cur.execute.call_args.args[1])
 
     def test_scan_once_registers_a_full_session(self):
         calls = []

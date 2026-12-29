@@ -109,6 +109,52 @@ Runtime-status toont afzonderlijk de laatste full scan, intervalscan en interval
  LIMIT 10;"
 ```
 
+### SCRUM-63 — Voortgang van een gerichte hash-backfill
+
+Een backfill wordt uitsluitend op verzoek uitgevoerd. Een installatie, het openen
+van CORE Pulse en `core runtime status` starten geen backfill. De gewone full-
+en intervalscans houden hun eigen registratie.
+
+Controleer na de merge of er geen eerdere aanvraag of backfill meer loopt.
+Pas na de databaseback-up eerst `database/migrations/20261229_hash_backfill_progress.sql`
+toe op de CORE-database met `psql -X -v ON_ERROR_STOP=1`. Werk daarna de
+metadata-worker, het dashboard en als laatste de scanner bij. Controleer hun
+heartbeats. De migratie vereist de bestaande ondersteuning voor `hash_backfill`
+uit `20260801_add_hash_backfill_scan_type.sql`. Bij problemen met de applicatie
+kunnen de extra kolommen blijven staan. De terugmigratie in `database/migrations/rollback`
+weigert zodra er nieuwe backfillhistorie is.
+
+Bij een later, bewust gegeven verzoek via `core scanner hash-backfill --source PATH`
+kiest de scanner alleen actieve ondersteunde documenten zonder SHA-256 met
+positieve geregistreerde grootte. De bron is een exact pad onder de scanroot.
+Tijdelijke bestanden en beschermde Finance-bronnen vallen buiten de selectie.
+De worker vult alleen ontbrekende hashes aan voor ongewijzigde bestanden.
+Ontbrekende of gewijzigde bestanden vragen controle van de index.
+
+Bekijk **Recente scans** in Pulse of gebruik `core runtime status`. SQL voor
+een controle zonder een opdracht in de wachtrij te plaatsen:
+
+```sql
+SELECT id, backfill_source, started_at, backfill_enqueued_at, finished_at, status,
+       files_discovered, jobs_enqueued, jobs_processed, backfill_failed, backfill_error
+FROM public.scan_sessions
+WHERE type = 'hash_backfill'
+ORDER BY started_at DESC LIMIT 10;
+```
+
+- `running` zonder `backfill_enqueued_at` betekent dat selectie of verzending loopt.
+  De scanner legt het aantal bevestigde Redis-opdrachten bij afsluiting van die fase vast.
+- `finished` vereist dat alle geselecteerde opdrachten succesvol zijn verwerkt.
+  Een lege selectie eindigt meteen. De worker telt elk opdrachtvolgnummer één keer.
+- `failed` met `selection_failed` of `enqueue_failed` betekent dat de scanner
+  stopte. Reeds aangeboden opdrachten kunnen nog binnenkomen. Bij verbindingsverlies
+  kan een Redis-bevestiging ontbreken. Controleer de wachtrij vóór een nieuwe aanvraag.
+- Bij `worker_failed` toont `backfill_failed` het aantal fouten. Na de laatste
+  uitkomst wordt de status `failed`. Koppel `scan_session_id` en `backfill_job` uit
+  `scan_stream_dlq` aan `session_id` en `job_no` in `public.hash_backfill_results`.
+  De eerste uitkomst blijft bewaard. Controleer bij langdurig `running` ook de
+  scanner- en worker-heartbeats en onbevestigde Redis-berichten.
+
 ### SCRUM-188 — Laatste bestand van een inhoudsgroep
 
 Bij verwijdering van het laatste actieve lid bewaart de metadata-worker de
