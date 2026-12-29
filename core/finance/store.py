@@ -72,11 +72,25 @@ def read_source(path):
     return data
 
 
+class ImportEventConflict(camt.ImportErrorCode):
+    """An existing event key describes a different decision."""
+
+
 def event(cur, batch_id, status, records=0, unresolved=0, reason='', actor='finance-worker', key=None):
+    identity = key if key is not None else f'{batch_id}:{status}'
+    payload = (batch_id, status, reason, records, unresolved, actor)
     cur.execute('''INSERT INTO finance.finance_import_events
       (batch_id,status,reason_code,records,unresolved,actor,idempotency_key) VALUES (%s,%s,%s,%s,%s,%s,%s)
-      ON CONFLICT(idempotency_key) DO NOTHING''',
-      (batch_id,status,reason,records,unresolved,actor,key or f'{batch_id}:{status}'))
+      ON CONFLICT(idempotency_key) DO NOTHING RETURNING id''', (*payload, identity))
+    if cur.fetchone():
+        return
+    # A separate READ COMMITTED statement sees a concurrent winner after the
+    # unique-index wait. Compare with its original contract, also for legacy rows.
+    cur.execute('''SELECT 1 FROM finance.finance_import_events
+        WHERE idempotency_key=%s AND payload_digest=finance.import_event_digest(
+            contract_version,%s::uuid,%s,%s,%s,%s,%s)''', (identity, *payload))
+    if not cur.fetchone():
+        raise ImportEventConflict('idempotency_conflict')
 
 
 def register_source(cur, path, data):

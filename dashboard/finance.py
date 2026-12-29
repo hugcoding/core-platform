@@ -18,7 +18,7 @@ from core.finance.periods import period_bounds
 from core.finance.suggestions import identity as merchant_identity, METHOD as SUGGESTION_METHOD, MAX_SCAN, recognized_merchant
 from core.finance.classification import merchant_name, merchant_id, validate_category, conflicts, insert_suggestion, predecessor, insert_manual, insert_manual_batch
 from core.finance.account_groups import groups as wealth_groups, accounts as managed_accounts, group_name, RELATIONSHIPS, transfer_scope, internal_transfer_group
-from core.finance.store import connection, enqueue, event, publish_record, IMPORT_LOCK
+from core.finance.store import connection, enqueue, event, publish_record, IMPORT_LOCK, ImportEventConflict
 
 router = APIRouter()
 ASSETS = Path(__file__).parent/'static'
@@ -60,6 +60,8 @@ async def finance_boundary(request, call_next):
         if request.url.path != '/api/v1/finance/session':
             owner(request)
         response=await call_next(request)
+    except ImportEventConflict:
+        response=JSONResponse({'detail':'idempotency_conflict'},status_code=409)
     except HTTPException as exc:
         response=JSONResponse({'detail':exc.detail},status_code=exc.status_code)
     except Exception:

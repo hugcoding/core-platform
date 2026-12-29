@@ -78,6 +78,47 @@ Geen productiegegevens kopiëren naar testomgeving. Geen migratie uitvoeren in g
 
 Releasegate vóór UI/AI: alle relevante F/I/L/P-scenario's slagen; voor unattended ingest ook W. Tests moeten gedrag tegen echte PostgreSQL controleren, niet uitsluitend aanwezigheid van SQL-strings. Testoutput bevat alleen synthetische waarden en codes. De eigenaar hoeft voor geen van deze tests een bankbestand aan te leveren.
 
+## SCRUM-152 — audit van import, beoordeling en duplicaatbesluit
+
+De migratie behoudt de oorspronkelijke velden en markeert bestaande gebeurtenissen
+met contractversie 1. Nieuwe gebeurtenissen krijgen versie 2. Het oplopende
+import-ID en de bestaande reviewvolgorde blijven intact. Duplicaatbesluiten krijgen
+een eigen uniek volgnummer. Voor oude besluiten is dit een technische nummering
+bij migratie. Gebruik hun oorspronkelijke tijdstempel voor historische rapportage.
+
+PostgreSQL berekent de importdigest uit contractversie, batch, status, reden,
+aantallen en actor. Bij herhaling vergelijkt CORE de invoer volgens de opgeslagen
+versie. Een afwijking onder dezelfde sleutel geeft `idempotency_conflict` en
+breekt de transactie af. De API geeft HTTP 409. De worker registreert een
+definitieve fout. Bestaande digests van reviews en duplicaatbesluiten blijven
+ongewijzigd. Compensatie blijft een extra gebeurtenis per batch.
+
+### Handmatige uitrol op de NAS na merge
+
+Controleer de herstelbare databaseback-up en de doelomgeving. Plan een rustig
+moment zonder imports of beoordelingen. De migratie vergrendelt de drie tabellen
+en kan tabellen herschrijven. Noteer vooraf de aantallen per tabel.
+
+1. Voer in `/volume1/docker/nas-stack` de opdracht `core git pull --skip-docs` uit.
+2. Voer als migratiebeheerder in de database van Finance
+   `database/migrations/20261227_finance_event_audit.sql` eenmaal uit met
+   `psql -X -v ON_ERROR_STOP=1`. Controleer dat de transactie commit.
+3. Vergelijk de aantallen van versie 1 met de beginstand. Voer daarna
+   `core finance deploy` en `core finance status` uit. Controleer beide
+   containers en de worker-heartbeat. Een nieuwe bankimport is niet nodig.
+
+```sql
+SELECT 'import' AS soort, contract_version, count(*) FROM finance.finance_import_events GROUP BY contract_version
+UNION ALL SELECT 'review', contract_version, count(*) FROM finance.finance_review_events GROUP BY contract_version
+UNION ALL SELECT 'duplicate', contract_version, count(*) FROM finance.finance_duplicate_events GROUP BY contract_version;
+```
+
+Stop bij fouten. Bij een mislukte migratie blijft het oude schema door de
+transactie intact. Na een geslaagde migratie kan de vorige applicatieversie
+de extra kolommen laten staan. Herstel dan met een vervolgmigratie.
+`database/migrations/rollback/20261227_finance_event_audit.sql` weigert zodra
+een van de drie tabellen gebeurtenissen bevat. Verwijder hiervoor nooit historie.
+
 ## Ronde 1: daadwerkelijk uitgevoerd
 
 - Volledige epic en bestaande kinderen gelezen; bestaande document-, review-, event-, worker- en Pulse-architectuur geïnspecteerd.
