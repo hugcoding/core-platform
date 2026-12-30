@@ -29,6 +29,7 @@
     </section>
     <section id="worksetStats" class="workset-stats"></section>
     <section id="worksetReviewStats" class="review-stats"></section>
+    <small>Nog te beoordelen omvat documenten zonder oordeel, uitgestelde beoordelingen en alles in de mappen Te beoordelen. Een eerder oordeel blijft bewaard. De aantallen kunnen overlappen.</small>
     <section id="worksetNominationStats" class="review-stats nomination-stats"></section>
     <details id="executionQueueSection" class="execution-queue panel">
       <summary><span><b id="executionQueueReady">laden...</b> bestanden staan klaar voor gecontroleerde uitvoering</span><strong>Wachtrij openen</strong></summary>
@@ -58,7 +59,13 @@
   <label>Oordeel
     <select id="worksetReview">
       <option value="pending" selected>Nog te beoordelen</option>
-      <option value="reviewed">Beoordeeld</option>
+      <option value="unreviewed">Nooit beoordeeld</option>
+      <option value="deferred">Later beoordelen</option>
+      <option value="placement">Te plaatsen (map Te beoordelen)</option>
+      <option value="waiting">Wacht op plaatsing</option>
+      <option value="blocked">Doelpad controleren</option>
+      <option value="completed">Afgehandeld</option>
+      <option value="reviewed">Met eerder oordeel</option>
       <option value="all">Alle oordelen</option>
     </select>
   </label>

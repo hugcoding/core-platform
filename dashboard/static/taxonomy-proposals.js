@@ -82,6 +82,7 @@
   }
 
   section.addEventListener('toggle', () => { if (section.open) load(); });
+  document.addEventListener('workset:proposal-saved', load);
   state.addEventListener('change', load);
   list.addEventListener('click', event => {
     const button = event.target.closest('[data-taxonomy-decision]');

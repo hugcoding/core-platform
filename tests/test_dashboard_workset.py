@@ -461,6 +461,46 @@ class DashboardWorksetTests(unittest.TestCase):
         self.assertEqual("active", parameters[3])
         self.assertEqual(300, parameters[4])
 
+    def test_staged_documents_remain_pending_after_review_before_pagination(self):
+        rows = []
+        for i in range(60):
+            zone = "Actief" if i < 4 else "Inactief"
+            rows.append({
+                "file_id": i+1, "content_group_id": str(i), "filename": f"{i}.pdf",
+                "extension": "pdf", "path": f"/volume1/data/Persoonlijk/{zone}/Te beoordelen/sub/{i}.pdf",
+                "size_bytes": 42, "workset_status": "active" if i < 4 else "inactive",
+                "category": None, "document_family": None, "latest_review_id": str(i+1),
+                "latest_review_decision": "accepted" if i < 58 else ("passed" if i == 58 else "needs_review"),
+            })
+        with mock.patch.object(self.dashboard, "db_connect"), mock.patch.object(
+            self.dashboard, "query_one", side_effect=[
+                {"total": 60, "active": 4, "inactive": 56, "needs_review": 0},
+                *[{"available": False}]*3,
+            ],
+        ), mock.patch.object(self.dashboard, "query_all", return_value=rows):
+            result = self.dashboard.workset(status="all", extension="all", search="",
+                                            review_state="pending", limit=50, offset=50)
+        self.assertEqual(60, result["filtered_total"])
+        self.assertEqual(10, len(result["documents"]))
+        for key, count in dict(placement=60, reviewed=60, unreviewed=0, deferred=1, accepted=58).items():
+            self.assertEqual(count, result["review_summary"][key])
+        self.assertFalse(result["safety"]["database_writes"])
+
+    def test_review_uses_current_location_and_distinguishes_placement_from_history(self):
+        base = "/volume1/data/Persoonlijk/Actief/"
+        target = base + "Werk/Contracten/test.pdf"
+        item = dict(path=base+"Te beoordelen/test.pdf", latest_review_id="old",
+                    latest_review_decision="accepted", effective_lifecycle="active",
+                    latest_review_category="work_career", latest_review_family="employment_documents",
+                    latest_proposed_target_path=target)
+        flags = self.dashboard.review_filters
+        self.assertIn("waiting", flags(item))
+        self.assertIn("blocked", flags(dict(item, review_path_conflict=True)))
+        self.assertEqual(["reviewed", "completed"], flags(dict(item, current_physical_path=target)))
+        self.assertNotIn("placement", flags(dict(item, current_physical_path=base+"Te beoordelen2/test.pdf")))
+        self.assertIn("pending", flags(dict(item, current_physical_path=target, latest_review_decision="needs_review")))
+        self.assertEqual(["unreviewed", "pending"], flags(dict(path=target)))
+
     def test_workset_response_is_read_only_and_exposes_reason(self):
         connection = mock.MagicMock()
         connection.__enter__.return_value = connection
@@ -928,7 +968,7 @@ class DashboardWorksetTests(unittest.TestCase):
         ), mock.patch.object(
             self.dashboard, "query_one", return_value={"available": True},
         ), mock.patch.object(
-            self.dashboard, "query_all", side_effect=[[row], [], []],
+            self.dashboard, "query_all", side_effect=[[row], [], *([[], []] if path else []), []],
         ):
             result = self.dashboard.create_workset_review({
                 "file_id": 1, "idempotency_key": str(uuid.uuid4()),
