@@ -1158,7 +1158,8 @@ def project_filename(item):
     proposal = item.get("latest_proposed_filename")
     if item.get("filename_status"):
         proposal = item.get("requested_filename") if item["filename_status"] != "completed" else None
-    item["open_filename"] = proposal if proposal and proposal != current else None
+    proposal = (proposal or "").strip()
+    item["open_filename"] = proposal if proposal and proposal.casefold() != current.casefold() else None
 
 
 def review_filters(item: dict[str, Any]) -> list[str]:

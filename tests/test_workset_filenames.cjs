@@ -31,7 +31,26 @@ async function run() {
     },
   };
   vm.runInNewContext(fs.readFileSync('dashboard/static/workset-filenames.js','utf8'),context);
+  const doc = context.state.documents[0];
+  doc.open_filename = null;
   render();
+  assert.equal(input.value, '');
+  assert.ok(!input.placeholder);
+  assert.equal(box.open, false);
+  for (const value of ['', '  ', 'old.pdf', ' OLD.PDF ', 'old', 'old.docx']) {
+    input.value = value;
+    input.oninput();
+    assert.ok(buttons.every(button => button.disabled));
+    await buttons[0].onclick();
+    await buttons[1].onclick();
+  }
+  assert.equal(calls.length, 0);
+  input.value = 'Nieuwe naam';
+  input.oninput();
+  assert.ok(buttons.every(button => !button.disabled));
+  doc.open_filename = 'Nieuw.pdf';
+  render();
+  assert.equal(box.open, true);
   assert.equal(input.value,'Nieuw.pdf');
   await buttons[0].onclick();
   await buttons[1].onclick();
