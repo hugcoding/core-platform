@@ -115,10 +115,11 @@ class FilenamePortalTests(unittest.TestCase):
 
     def test_portal_exposes_filename_input_and_live_conflict_warning(self):
         script = (ROOT / "dashboard/static/workset.js").read_text(encoding="utf-8")
-        self.assertIn("proposed-filename", script)
-        self.assertIn("payload.proposed_filename", script)
+        names = (ROOT / "dashboard/static/workset-filenames.js").read_text(encoding="utf-8")
+        self.assertIn("proposed-filename", names)
+        self.assertNotIn("payload.proposed_filename", script)
         self.assertIn("target_path_conflict", script)
-        self.assertIn("De huidige extensie blijft behouden", script)
+        self.assertIn("De huidige extensie blijft behouden", names)
 
 
 if __name__ == "__main__":

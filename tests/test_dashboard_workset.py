@@ -577,6 +577,30 @@ class DashboardWorksetTests(unittest.TestCase):
         self.assertIn("workset_status_unchanged", source)
         self.assertIn("archive_status_unchanged", source)
 
+    def test_filename_filter_and_projection_preserve_directory_and_history(self):
+        item = dict(path="/volume1/data/Persoonlijk/Actief/New.pdf",
+                    latest_proposed_filename="Earlier.pdf", filename_status="saved",
+                    requested_filename="Next.pdf", renamed_after_review=True,
+                    latest_proposed_target_path="/volume1/data/Persoonlijk/Inactief/Wonen/Earlier.pdf")
+        self.dashboard.project_filename(item)
+        self.assertEqual(item["open_filename"], "Next.pdf")
+        self.assertIn("filename", self.dashboard.review_filters(item))
+        self.assertEqual(item["latest_proposed_target_path"], "/volume1/data/Persoonlijk/Inactief/Wonen/New.pdf")
+        item["filename_status"] = "completed"
+        self.dashboard.project_filename(item)
+        self.assertNotIn("filename", self.dashboard.review_filters(item))
+        legacy = dict(path="/example/old.pdf", latest_proposed_filename="new.pdf")
+        self.dashboard.project_filename(legacy)
+        self.assertEqual(legacy["open_filename"], "new.pdf")
+
+    def test_filename_request_refuses_readonly_mode(self):
+        with mock.patch.object(self.dashboard, "review_writes_enabled", return_value=False), mock.patch.object(
+                self.dashboard, "db_connect") as connect:
+            with self.assertRaises(self.dashboard.HTTPException) as exc:
+                self.dashboard.workset_filename_request({"action": "rename"})
+            self.assertEqual(exc.exception.status_code, 403)
+            connect.assert_not_called()
+
     def test_reviewed_cards_expose_saved_refinement_proposals(self):
         source = (ROOT / "dashboard" / "app.py").read_text(encoding="utf-8")
         script = (ROOT / "dashboard/static/workset.js").read_text(encoding="utf-8")
