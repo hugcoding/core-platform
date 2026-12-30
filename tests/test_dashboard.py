@@ -76,7 +76,7 @@ def test_workset_portal_is_parameterized_review_only_and_mobile():
     assert "data-decision=\"accepted\"" in frontend
     assert "corrected_document_family_code" in frontend
     assert "review-complete" in frontend
-    assert "Alles in deze selectie is beoordeeld" in frontend
+    assert "Geen open documenten met deze filters" in frontend
     assert "toggleHistory" in frontend
     assert "Menselijk oordeel" in frontend
     assert "Nieuwe categorie, familie of doelpad voorstellen" in frontend

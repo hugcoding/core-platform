@@ -187,7 +187,7 @@ def taxonomy_proposal_rows(conn: Any) -> tuple[list[dict[str, Any]], list[dict[s
     reviews = query_all(conn, """
         SELECT id, file_id, review_type, decision, corrected_category_code,
                proposed_category_label, proposed_family_label, created_at
-        FROM public.document_review_events
+        FROM public.v_latest_document_review
         WHERE review_type = 'target_path'
           AND (proposed_category_label IS NOT NULL OR proposed_family_label IS NOT NULL)
         ORDER BY file_id, created_at, id
@@ -1146,13 +1146,52 @@ def enrich_workset_row(row: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def review_filters(item: dict[str, Any]) -> list[str]:
+    """Review history and physical placement are independent, overlapping filters."""
+    path = str(item.get("current_physical_path") or item.get("path") or "")
+    staged = bool(re.match(r"^/volume1/data/Persoonlijk/(?:(?:Actief|Inactief)/)?Te beoordelen/", path))
+    decision = item.get("latest_review_decision")
+    reviewed = bool(item.get("latest_review_id"))
+    flags = ["reviewed" if reviewed else "unreviewed"]
+    if staged:
+        flags.append("placement")
+    if decision == "needs_review":
+        flags.append("deferred")
+    if not reviewed or staged or decision == "needs_review":
+        flags.append("pending")
+    if not reviewed or decision != "accepted" or item.get("is_similarity_redundant"):
+        return flags
+
+    # A generated suggestion alone is never evidence of completed placement.
+    target = item.get("latest_proposed_target_path") or item.get("review_original_target")
+    zone = {"active": "Actief", "archive": "Inactief"}.get(item.get("effective_lifecycle"))
+    if not zone or item.get("is_deletion_quarantined"):
+        return flags
+    if (not target or not item.get("latest_review_category") or not item.get("latest_review_family")
+            or item.get("review_path_conflict") or item.get("review_path_mismatch")
+            or not re.match(r"^/volume1/data/Persoonlijk/(Actief|Inactief|Te beoordelen)/", target)):
+        flags.append("blocked")
+        return flags
+    target = re.sub(r"^/volume1/data/Persoonlijk/[^/]+/", f"/volume1/data/Persoonlijk/{zone}/", target)
+    target = ensure_taxonomy_subdirectory_target(complete_directory_target({
+        "target_path": target, "source_path": path,
+    }))["target_path"]
+    if "/Te beoordelen/" in target:
+        flags.append("blocked")
+    elif target != path:
+        flags.append("waiting")
+    elif not staged:
+        flags.append("completed")
+    return flags
+
+
 @app.get("/api/v1/workset")
 def workset(
     status: str = Query("active", pattern="^(active|inactive|needs_review|quarantine|all)$"),
     extension: str = Query("all", pattern="^(pdf|docx|xlsx|all)$"),
     search: str = Query("", max_length=100),
     family: str = Query("all", max_length=80, pattern="^[a-z0-9_'-]{1,80}$|^all$"),
-    review_state: str = Query("pending", pattern="^(pending|reviewed|all)$"),
+    review_state: str = Query("pending", pattern="^(pending|unreviewed|deferred|placement|waiting|blocked|completed|reviewed|all)$"),
     review_decision: str = Query("all", pattern="^(accepted|rejected|needs_review|passed|all)$"),
     nomination: str = Query("all", pattern="^(all|archive|deletion|none)$"),
     sort: str = Query("context", pattern="^(context|activity_desc|review_desc|filename_asc|filename_desc)$"),
@@ -1192,6 +1231,11 @@ def workset(
             """)["available"]) if review_storage else False
             review_select = """
                 , r.id AS latest_review_id, r.decision AS latest_review_decision,
+                  r.proposal_target_path AS review_original_target,
+                  r.target_path_conflict AS review_path_conflict,
+                  (r.proposed_target_path IS NULL AND
+                    (r.corrected_category_code,r.corrected_document_family_code) IS DISTINCT FROM
+                    (r.proposal_category_code,r.proposal_document_family_code)) AS review_path_mismatch,
                   r.corrected_document_family_code AS latest_review_family,
                   r.corrected_category_code AS latest_review_category,
                   r.review_notes AS latest_review_notes, r.created_at AS latest_review_at,
@@ -1440,18 +1484,18 @@ def workset(
             continue
         options["candidate_families"] = family_candidates
         options["learned_families"] = learned_families
+    for item in enriched:
+        item["review_filters"] = review_filters(item)
     review_summary = {
-        "pending": sum(not item.get("latest_review_id") for item in enriched),
-        "reviewed": sum(bool(item.get("latest_review_id")) for item in enriched),
+        **{key: sum(key in item["review_filters"] for item in enriched)
+           for key in ("pending", "unreviewed", "deferred", "placement", "waiting", "blocked", "completed", "reviewed")},
         "accepted": sum(item.get("latest_review_decision") == "accepted" for item in enriched),
         "needs_review": sum(item.get("latest_review_decision") == "needs_review" for item in enriched),
         "rejected": sum(item.get("latest_review_decision") == "rejected" for item in enriched),
         "passed": sum(item.get("latest_review_decision") == "passed" for item in enriched),
     }
-    if review_state == "pending":
-        enriched = [item for item in enriched if not item.get("latest_review_id")]
-    elif review_state == "reviewed":
-        enriched = [item for item in enriched if item.get("latest_review_id")]
+    if review_state != "all":
+        enriched = [item for item in enriched if review_state in item["review_filters"]]
     if review_decision != "all":
         enriched = [item for item in enriched if item.get("latest_review_decision") == review_decision]
     if nomination == "archive":
@@ -2537,8 +2581,8 @@ def target_path_conflicts(conn, file_id: int, target_path: str) -> dict[str, lis
         ORDER BY id LIMIT 10
     """, (file_id, target_path))
     reviews = query_all(conn, """
-        SELECT id FROM public.document_review_events
-        WHERE file_id <> %s AND decision = 'accepted'
+        SELECT id FROM public.v_latest_document_review
+        WHERE file_id <> %s AND review_type = 'target_path' AND decision = 'accepted'
           AND LOWER(COALESCE(proposed_target_path, proposal_target_path)) = LOWER(%s)
         ORDER BY created_at DESC, id DESC LIMIT 10
     """, (file_id, target_path))
@@ -3364,7 +3408,7 @@ def create_workset_review(payload: dict[str, Any] = Body(...)):
         raise HTTPException(status_code=422, detail="proposed category exceeds 120 characters")
     if proposed_family and len(proposed_family) > 120:
         raise HTTPException(status_code=422, detail="proposed family exceeds 120 characters")
-    if proposed_path and len(proposed_path) > 500:
+    if proposed_path_input and len(proposed_path_input) > 500:
         raise HTTPException(status_code=422, detail="proposed target path exceeds 500 characters")
     try:
         with db_connect() as conn:
@@ -3580,7 +3624,8 @@ def create_workset_review(payload: dict[str, Any] = Body(...)):
                 proposed_path = target_with_filename(base_target, str(filename_proposal["normalized"]))
                 if not proposed_path_raw:
                     proposed_path_raw = proposed_path
-            conflict_details = target_path_conflicts(conn, file_id, proposed_path) if filename_proposal and proposed_path else {
+            check_target = bool(proposed_path_input or filename_proposal)
+            conflict_details = target_path_conflicts(conn, file_id, proposed_path) if check_target and proposed_path else {
                 "active_file_ids": [], "accepted_review_event_ids": [],
             }
             has_target_conflict = any(conflict_details.values())
@@ -3622,8 +3667,8 @@ def create_workset_review(payload: dict[str, Any] = Body(...)):
                     proposed_filename_raw,
                     str(filename_proposal["normalized"]) if filename_proposal else None,
                     json.dumps(filename_proposal["reason_codes"] if filename_proposal else []),
-                    has_target_conflict if filename_proposal else None,
-                    json.dumps(conflict_details if filename_proposal else {}),
+                    has_target_conflict if check_target else None,
+                    json.dumps(conflict_details if check_target else {}),
                 ))
                 created = cur.fetchone()
                 if not created:
@@ -3634,7 +3679,8 @@ def create_workset_review(payload: dict[str, Any] = Body(...)):
                     raise HTTPException(status_code=409, detail="idempotency key belongs to another review")
         effective_proposal = proposal
         if decision == "accepted" and family and category:
-            effective_proposal = selected_proposal
+            effective_proposal = {**selected_proposal, "suggested_target_path":
+                                  proposed_path or selected_proposal["suggested_target_path"]}
         invalidate_target_path_reference_cache()
         return {
             "status": "stored", "review_id": str(created[0]), "created_at": iso(created[1]),
@@ -3648,8 +3694,8 @@ def create_workset_review(payload: dict[str, Any] = Body(...)):
             "proposed_filename_raw": proposed_filename_raw,
             "proposed_filename": filename_proposal["normalized"] if filename_proposal else None,
             "filename_normalization_reasons": filename_proposal["reason_codes"] if filename_proposal else [],
-            "target_path_conflict": has_target_conflict if filename_proposal else False,
-            "target_path_conflict_details": conflict_details if filename_proposal else {},
+            "target_path_conflict": has_target_conflict,
+            "target_path_conflict_details": conflict_details,
             "target_path_input_kind": normalized_path["input_kind"] if normalized_path else None,
             "target_path_suggestion": path_suggestion,
             "target_path_suggestion_decision": path_suggestion_decision,

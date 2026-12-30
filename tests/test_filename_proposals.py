@@ -97,9 +97,16 @@ class FilenamePortalTests(unittest.TestCase):
             result = self.dashboard.create_workset_review({
                 "file_id": 1, "idempotency_key": str(uuid.uuid4()), "decision": "accepted",
                 "corrected_category_code": "finance", "corrected_document_family_code": "tax_documents",
+                "proposed_category_label": "Geldzaken", "proposed_family_label": "Jaaropgaven",
+                "proposed_target_path": "/volume1/data/Persoonlijk/Actief/Geldzaken/Jaaropgaven",
                 "proposed_filename": "Aangifte: 2025.docx",
             })
         sql = cursor.execute.call_args_list[0].args[0]
+        params = cursor.execute.call_args_list[0].args[1]
+        self.assertEqual(sql.count("%s"), len(params))
+        target = "/volume1/data/Persoonlijk/Actief/Geldzaken/Jaaropgaven/Aangifte_ 2025.pdf"
+        self.assertEqual(("Geldzaken", "Jaaropgaven", target), params[17:20])
+        self.assertEqual(target, result["effective_target_proposal"]["suggested_target_path"])
         self.assertIn("proposed_filename_raw", sql)
         self.assertEqual("Aangifte: 2025.docx", result["proposed_filename_raw"])
         self.assertEqual("Aangifte_ 2025.pdf", result["proposed_filename"])
