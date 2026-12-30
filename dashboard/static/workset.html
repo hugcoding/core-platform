@@ -23,7 +23,7 @@
       <div>
         <p class="eyebrow">VIRTUELE WERKMAP</p>
         <h2>Vandaag relevant</h2>
-        <p>Beoordeel voorstellen. Oordelen worden auditbaar opgeslagen; bestanden en modellen veranderen niet.</p>
+        <p>Bewaar voorstellen zonder bestanden te wijzigen. Met Nu hernoemen bevestig je alleen de nieuwe naam in de huidige map.</p>
       </div>
       <div class="hero-meta"><span id="worksetMode">READ ONLY</span><strong id="worksetUpdated">—</strong></div>
     </section>
@@ -59,6 +59,7 @@
   <label>Oordeel
     <select id="worksetReview">
       <option value="pending" selected>Nog te beoordelen</option>
+      <option value="filename">Open naamvoorstellen</option>
       <option value="unreviewed">Nooit beoordeeld</option>
       <option value="deferred">Later beoordelen</option>
       <option value="placement">Te plaatsen (map Te beoordelen)</option>
@@ -222,6 +223,7 @@
     </dialog>
   </main>
   <script src="/coredashboard/assets/workset.js"></script>
+  <script src="/coredashboard/assets/workset-filenames.js"></script>
   <script src="/coredashboard/assets/similar-documents.js"></script>
   <script src="/coredashboard/assets/trajectory-learning.js"></script>
   <script src="/coredashboard/assets/candidate-families.js"></script>

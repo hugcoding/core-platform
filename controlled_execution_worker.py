@@ -20,6 +20,7 @@ from core.migration.personal_executor import (
     MigrationSafetyError, inspect_preconditions, move_verified, resume_verified_move,
     rollback_verified,
 )
+from core.execution.workset_rename import process_rename
 from core.execution.reinventory import enqueue_source_reinventory
 
 POLL_SECONDS = int(os.getenv("CORE_EXECUTION_POLL_SECONDS", "5"))
@@ -220,7 +221,12 @@ def run_once(client: redis.Redis | None = None) -> bool:
     conn = db_connect()
     try:
         batch = claim_batch(conn)
-        if not batch: return False
+        if not batch:
+            with conn.cursor() as cur:
+                cur.execute("SELECT to_regclass('public.v_workset_filename_requests') IS NOT NULL AS ready")
+                if not cur.fetchone()['ready']:
+                    return False
+            return process_rename(conn)
         if batch["batch_status"] == "rollback_pending": process_rollback(conn, batch)
         else: process_forward(conn, batch, client)
         return True

@@ -35,6 +35,7 @@ from core.organization.review_taxonomy import (
 )
 from core.organization.review_learning import (build_proposed_family_candidates,build_learned_family_preferences,)
 from core.organization.path_normalization import normalize_target_path, suggest_known_target_path
+from core.organization.workset_filename import request_name
 from core.organization.filename_normalization import normalize_proposed_filename, target_with_filename
 from core.organization.privacy_classification import RULE_VERSION as PRIVACY_RULE_VERSION, propose_privacy
 from core.organization.similar_documents import apply_similar_review_proposals
@@ -1146,6 +1147,20 @@ def enrich_workset_row(row: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def project_filename(item):
+    """Keep the original review in history, including after a later independent rename."""
+    current = PurePosixPath(item["path"]).name
+    if item.get("renamed_after_review"):
+        for key in ("latest_proposed_target_path", "review_original_target"):
+            if item.get(key):
+                item[key] = str(PurePosixPath(item[key]).with_name(current))
+        item["latest_proposed_filename"] = item["latest_proposed_filename_raw"] = None
+    proposal = item.get("latest_proposed_filename")
+    if item.get("filename_status"):
+        proposal = item.get("requested_filename") if item["filename_status"] != "completed" else None
+    item["open_filename"] = proposal if proposal and proposal != current else None
+
+
 def review_filters(item: dict[str, Any]) -> list[str]:
     """Review history and physical placement are independent, overlapping filters."""
     path = str(item.get("current_physical_path") or item.get("path") or "")
@@ -1153,6 +1168,8 @@ def review_filters(item: dict[str, Any]) -> list[str]:
     decision = item.get("latest_review_decision")
     reviewed = bool(item.get("latest_review_id"))
     flags = ["reviewed" if reviewed else "unreviewed"]
+    if item.get("open_filename"):
+        flags.append("filename")
     if staged:
         flags.append("placement")
     if decision == "needs_review":
@@ -1191,7 +1208,7 @@ def workset(
     extension: str = Query("all", pattern="^(pdf|docx|xlsx|all)$"),
     search: str = Query("", max_length=100),
     family: str = Query("all", max_length=80, pattern="^[a-z0-9_'-]{1,80}$|^all$"),
-    review_state: str = Query("pending", pattern="^(pending|unreviewed|deferred|placement|waiting|blocked|completed|reviewed|all)$"),
+    review_state: str = Query("pending", pattern="^(pending|filename|unreviewed|deferred|placement|waiting|blocked|completed|reviewed|all)$"),
     review_decision: str = Query("all", pattern="^(accepted|rejected|needs_review|passed|all)$"),
     nomination: str = Query("all", pattern="^(all|archive|deletion|none)$"),
     sort: str = Query("context", pattern="^(context|activity_desc|review_desc|filename_asc|filename_desc)$"),
@@ -1341,6 +1358,22 @@ def workset(
                 AND r.corrected_category_code IS NOT NULL
                 AND r.corrected_document_family_code IS NOT NULL
             """) if review_storage else []
+            if review_storage:
+                review_select += """
+                  , n.filename AS requested_filename, n.status AS filename_status,
+                    n.reason AS filename_reason, n.created_at AS filename_requested_at,
+                    n.source_path AS filename_source_path,
+                    EXISTS (SELECT 1 FROM public.file_events fe WHERE fe.file_id=w.file_id
+                            AND fe.event_type='RENAMED' AND fe.source='controlled_execution_worker'
+                            AND fe.created_at > r.created_at AND fe.new_path=w.path) AS renamed_after_review
+                """
+                review_join += """
+                  LEFT JOIN LATERAL (
+                    SELECT filename,status,reason,created_at,source_path
+                    FROM public.v_workset_filename_requests
+                    WHERE file_id=w.file_id ORDER BY created_at DESC,id DESC LIMIT 1
+                  ) n ON true
+                """
             rows = query_all(conn, WORKSET_SELECT.replace(
                 "FROM public.v_effective_document_workset w",
                 review_select + privacy_select + lifecycle_select + ai_select + nomination_select
@@ -1485,10 +1518,11 @@ def workset(
         options["candidate_families"] = family_candidates
         options["learned_families"] = learned_families
     for item in enriched:
+        project_filename(item)
         item["review_filters"] = review_filters(item)
     review_summary = {
         **{key: sum(key in item["review_filters"] for item in enriched)
-           for key in ("pending", "unreviewed", "deferred", "placement", "waiting", "blocked", "completed", "reviewed")},
+           for key in ("pending", "filename", "unreviewed", "deferred", "placement", "waiting", "blocked", "completed", "reviewed")},
         "accepted": sum(item.get("latest_review_decision") == "accepted" for item in enriched),
         "needs_review": sum(item.get("latest_review_decision") == "needs_review" for item in enriched),
         "rejected": sum(item.get("latest_review_decision") == "rejected" for item in enriched),
@@ -1541,6 +1575,29 @@ def workset(
         "safety": {"database_writes": review_writes_enabled(), "file_mutations": False,
                    "model_updates": False},
     }
+
+
+@app.post("/api/v1/workset/filename-requests")
+def workset_filename_request(payload: dict[str, Any] = Body(...)):
+    if not review_writes_enabled():
+        raise HTTPException(status_code=403, detail="Beoordelingen zijn uitgeschakeld.")
+    try:
+        with db_connect() as conn:
+            return request_name(conn, payload, query_all, os.getenv("CORE_REVIEWER", "hugo"))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Naamverzoek niet beschikbaar.") from exc
+
+
+@app.get("/api/v1/workset/{file_id}/filename-history")
+def filename_history(file_id: int):
+    with db_connect() as conn:
+        return query_all(conn, """
+            SELECT id,source_path,filename,status,reason,created_at,finished_at,reviewer
+            FROM public.v_workset_filename_requests WHERE file_id=%s
+            ORDER BY created_at DESC,id DESC
+        """, (file_id,))
 
 
 @app.get("/api/v1/workset/taxonomy-proposals")

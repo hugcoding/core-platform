@@ -16,7 +16,7 @@ function targetReviewPayload(panel, decision) {
     target_path_suggestion: input.dataset.suggestion || '',
     target_path_suggestion_decision: input.dataset.suggestionDecision || 'no_suggestion',
   };
-  payload.proposed_filename = field('proposed-filename')?.value.trim() || '';
+  // Filename changes have a separate confirmation and never travel with a path review.
   const doc = state.documents.find(item => String(item.file_id) === panel.dataset.fileId);
   if (doc?.similar_document_proposal?.status === 'consensus_proposal') payload.similarity_evidence = doc.similar_document_proposal;
   if (panel.dataset.aiProposalId) payload.ai_proposal_id = panel.dataset.aiProposalId;
@@ -53,7 +53,7 @@ async function requestPathSuggestion(input) {
 }
 async function refreshTargetPathPreview(panel) {
   const category = panel.querySelector('.review-category').value, family = panel.querySelector('.review-family').value;
-  const filename = panel.querySelector('.proposed-filename')?.value.trim() || '';
+  const filename = '';
   const manual = panel.querySelector('.proposed-path').value.trim();
   if (!category || !family) return;
   let note = panel.querySelector('.live-path-preview'); if (!note) { note = document.createElement('small'); note.className = 'live-path-preview'; panel.prepend(note) }
@@ -78,7 +78,7 @@ document.addEventListener('input', event => {
     delete input.dataset.suggestionDecision;
     delete input.dataset.suggestion;
     clearTimeout(pathSuggestionTimer); pathSuggestionTimer = setTimeout(() => { requestPathSuggestion(event.target); refreshTargetPathPreview(event.target.closest('.review-panel')) }, 300); return }
-  if (event.target.matches('.proposed-filename')) { clearTimeout(pathSuggestionTimer); pathSuggestionTimer = setTimeout(() => refreshTargetPathPreview(event.target.closest('.review-panel')), 300) }
+
 });
 document.addEventListener('click', event => {
   const use = event.target.closest('.use-path-suggestion');
@@ -155,18 +155,6 @@ async function confirmBulkReview() {
   } catch (error) { message.textContent = 'Bulkbeoordeling is niet opgeslagen. Er zijn geen bestanden gewijzigd.'; button.disabled = false }
 }
 document.addEventListener('workset:rendered', decorateBulkCards);
-function decorateFilenameProposals() {
-  document.querySelectorAll('.review-panel').forEach(panel => {
-    const details = panel.querySelector('.new-proposal'); if (!details || details.querySelector('.proposed-filename')) return;
-    const pathLabel = details.querySelector('.proposed-path')?.closest('label');
-    const doc = state.documents.find(item => String(item.file_id) === String(panel.dataset.fileId));
-    const savedFilename = doc?.latest_proposed_filename_raw || doc?.latest_proposed_filename || '';
-    const label = document.createElement('label'); label.innerHTML = `Nieuwe bestandsnaam<input class="proposed-filename" maxlength="255" value="${wsEsc(savedFilename)}" placeholder="${wsEsc(doc?.filename || 'Nieuwe naam')}"><small>De huidige extensie blijft behouden.</small>`;
-    details.insertBefore(label, pathLabel || details.lastElementChild);
-    const summary = details.querySelector('summary'); if (summary) summary.textContent = 'Nieuwe categorie, familie, bestandsnaam of doelpad voorstellen';
-  });
-}
-document.addEventListener('workset:rendered', decorateFilenameProposals);
 function decorateOriginalDocumentLinks() {
   document.querySelectorAll('.document-card').forEach(card => {
     const main = card.querySelector('.document-main'), source = main?.querySelector(':scope>code');
@@ -278,7 +266,7 @@ function sourceContextHint(proposal) {
 }
 function documentCard(doc) {
   const inherited = doc.is_similarity_redundant ? `<div class="human-refinement-summary"><b>${doc.similarity_quarantine_phase==='quarantined'?'In quarantaine':'Wacht op quarantaine'}</b><span>Leidende kopie: <strong>${wsEsc(doc.similarity_leader_filename)}</strong> (File ID ${Number(doc.similarity_leader_file_id)})</span><span>Categorie en familie overgenomen: <strong>${wsEsc(doc.effective_category || 'onbekend')} · ${wsEsc(doc.effective_document_family || 'onbekend')}</strong></span></div>` : '';
-  const proposal = doc.target_proposal, classification = doc.classification_status === 'accepted' ? `${wsEsc(proposal?.category_label || doc.effective_category || doc.category)} · ${wsEsc(proposal?.folder_label || doc.effective_document_family || doc.document_family || 'familie onbekend')}` : 'Nog niet inhoudelijk beoordeeld', path = doc.smb_path || doc.path, pathSource = doc.current_physical_path ? 'Geverifieerd huidig pad' : 'Geregistreerd pad; geen geverifieerde migratielocatie'; const target = proposal ? `<div class="target-proposal"><span><i class="source-badge">CORE-voorstel</i>${wsEsc(proposal.proposal_confidence)}</span><code>${wsEsc(proposal.suggested_target_path)}</code>${sourceContextHint(proposal)}</div>` : ''; const refinements = [['Nieuwe categorie', doc.latest_proposed_category_label], ['Nieuwe familie', doc.latest_proposed_family_label], ['Nieuwe bestandsnaam', doc.latest_proposed_filename], ['Nieuw doelpad', doc.latest_proposed_target_path]].filter(item => item[1]); const refinementSummary = refinements.length ? `<div class="human-refinement-summary"><b>Jouw aanvullende voorstellen</b>${refinements.map(item => `<span>${wsEsc(item[0])}: <strong>${wsEsc(item[1])}</strong></span>`).join('')}</div>` : ''; const latest = doc.latest_review_decision ? `<div class="latest-review"><i class="source-badge">Menselijk oordeel</i><b>${wsEsc(decisionLabels[doc.latest_review_decision] || doc.latest_review_decision)}</b> · ${wsDt(doc.latest_review_at)} <button class="history-button" data-history-file="${doc.file_id}">Historie</button>${refinementSummary}<div class="review-history" hidden></div></div>` : ''; let review = ''; if (state.reviewEnabled && proposal) {
+  const proposal = doc.target_proposal, classification = doc.classification_status === 'accepted' ? `${wsEsc(proposal?.category_label || doc.effective_category || doc.category)} · ${wsEsc(proposal?.folder_label || doc.effective_document_family || doc.document_family || 'familie onbekend')}` : 'Nog niet inhoudelijk beoordeeld', path = doc.smb_path || doc.path, pathSource = doc.current_physical_path ? 'Geverifieerd huidig pad' : 'Geregistreerd pad; geen geverifieerde migratielocatie'; const target = proposal ? `<div class="target-proposal"><span><i class="source-badge">CORE-voorstel</i>${wsEsc(proposal.proposal_confidence)}</span><code>${wsEsc(proposal.suggested_target_path)}</code>${sourceContextHint(proposal)}</div>` : ''; const refinements = [['Nieuwe categorie', doc.latest_proposed_category_label], ['Nieuwe familie', doc.latest_proposed_family_label], ['Nieuwe bestandsnaam', doc.latest_proposed_filename || doc.latest_proposed_filename_raw], ['Nieuw doelpad', doc.latest_proposed_target_path]].filter(item => item[1]); const refinementSummary = refinements.length ? `<div class="human-refinement-summary"><b>Jouw aanvullende voorstellen</b>${refinements.map(item => `<span>${wsEsc(item[0])}: <strong>${wsEsc(item[1])}</strong></span>`).join('')}</div>` : ''; const latest = doc.latest_review_decision ? `<div class="latest-review"><i class="source-badge">Menselijk oordeel</i><b>${wsEsc(decisionLabels[doc.latest_review_decision] || doc.latest_review_decision)}</b> · ${wsDt(doc.latest_review_at)} <button class="history-button" data-history-file="${doc.file_id}">Historie</button>${refinementSummary}<div class="review-history" hidden></div></div>` : ''; let review = ''; if (state.reviewEnabled && proposal) {
     const similar = doc.similar_document_proposal || {};
     const useSimilar = similar.status === 'consensus_proposal';
 
@@ -347,7 +335,7 @@ ws('worksetDocuments').addEventListener('click', event => {
   if (button) { event.preventDefault(); event.stopImmediatePropagation(); submitStagingPlacement(button.closest('.staging-placement')) }
 }, true);
 function params() { return new URLSearchParams({ status: ws('worksetStatus').value, review_state: ws('worksetReview').value, review_decision: ws('worksetDecision').value, nomination: ws('worksetNomination').value, extension: ws('worksetExtension').value, family: ws('worksetFamily').value, sort: ws('worksetSort').value, search: ws('worksetSearch').value.trim(), limit: state.limit, offset: state.offset }) }
-function renderReviewStats() { const s = state.reviewSummary; ws('worksetReviewStats').innerHTML = [['Lifecycle beoordelen', state.worksetSummary.needs_review], ['Open', s.pending], ['Te plaatsen', s.placement], ['Wacht op plaatsing', s.waiting], ['Doelpad controleren', s.blocked], ['Afgehandeld', s.completed], ['Eerder beoordeeld', s.reviewed], ['Akkoord', s.accepted], ['Uitgesteld', s.needs_review], ['Niet akkoord', s.rejected], ['Niet beoordelen', s.passed]].map(([label, value]) => `<span class="review-stat">${label}<b>${wsNf.format(value || 0)}</b></span>`).join('') }
+function renderReviewStats() { const s = state.reviewSummary; ws('worksetReviewStats').innerHTML = [['Lifecycle beoordelen', state.worksetSummary.needs_review], ['Open', s.pending], ['Naamvoorstellen', s.filename], ['Te plaatsen', s.placement], ['Wacht op plaatsing', s.waiting], ['Doelpad controleren', s.blocked], ['Afgehandeld', s.completed], ['Eerder beoordeeld', s.reviewed], ['Akkoord', s.accepted], ['Uitgesteld', s.needs_review], ['Niet akkoord', s.rejected], ['Niet beoordelen', s.passed]].map(([label, value]) => `<span class="review-stat">${label}<b>${wsNf.format(value || 0)}</b></span>`).join('') }
 function renderNominationStats() { const s = state.nominationSummary; ws('worksetNominationStats').innerHTML = `<span class="review-stat nomination-archive">Voor archief<b>${wsNf.format(s.archive || 0)}</b></span><span class="review-stat nomination-deletion">Voor verwijderreview<b>${wsNf.format(s.deletion || 0)}</b></span><small>Nominaties veranderen de actieve werkset en bestanden niet.</small>` }
 function renderWorksetOverview() {
   const review = ws('worksetReview').value, label = review === 'pending' ? 'Te beoordelen' : review === 'reviewed' ? 'Beoordeeld' : 'In huidige selectie', s = state.worksetSummary;

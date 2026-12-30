@@ -58,7 +58,12 @@ SELECT v.file_id, v.content_group_id, v.content_sha256,
        COALESCE(location.current_path, v.source_path) AS source_path,
        CASE
          WHEN v.lifecycle_aligned_proposed_path ~ '^/volume1/data/Persoonlijk/(Actief|Inactief)/'
-           THEN v.lifecycle_aligned_proposed_path
+           THEN CASE WHEN EXISTS (
+             SELECT 1 FROM public.file_events fe WHERE fe.file_id=f.id
+               AND fe.event_type='RENAMED' AND fe.source='controlled_execution_worker'
+               AND fe.new_path=f.path AND fe.created_at > review.created_at
+           ) THEN regexp_replace(v.lifecycle_aligned_proposed_path, '[^/]+$', '') || f.filename
+           ELSE v.lifecycle_aligned_proposed_path END
          WHEN v.effective_lifecycle = 'active'
            THEN '/volume1/data/Persoonlijk/Actief/' || v.filename
          ELSE '/volume1/data/Persoonlijk/Inactief/' || v.filename

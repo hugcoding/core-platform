@@ -18,14 +18,14 @@ const first = context.targetReviewPayload(panel('1', {
 }), 'accepted');
 assert.equal(first.proposed_category_label, 'Geldzaken');
 assert.equal(first.proposed_family_label, 'Jaaropgaven');
-assert.equal(first.proposed_filename, 'Nieuw.pdf');
+assert.equal(first.proposed_filename, undefined);
 assert.equal(first.proposed_target_path, path);
 assert.equal(first.ai_proposal_id, 'first');
 const second = context.targetReviewPayload(panel('2', {}), 'needs_review');
 assert.equal(second.file_id, 2);
 assert.equal(second.ai_proposal_id, undefined);
-assert.equal(second.proposed_filename, '');
+assert.equal(second.proposed_filename, undefined);
 assert.equal(second.proposed_target_path, '');
 assert.equal(context.fetch, originalFetch);
 assert.doesNotMatch(source, /globalThis\.fetch\s*=/);
-console.log('PASS: four proposal fields, isolated document reviews');
+console.log('PASS: independent filename, isolated document reviews');
