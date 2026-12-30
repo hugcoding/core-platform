@@ -593,6 +593,15 @@ class DashboardWorksetTests(unittest.TestCase):
         self.dashboard.project_filename(legacy)
         self.assertEqual(legacy["open_filename"], "new.pdf")
 
+    def test_review_without_distinct_name_is_not_a_filename_proposal(self):
+        for value in (None, "", "   ", "old.pdf", " OLD.PDF "):
+            item = dict(path="/volume1/data/Persoonlijk/Actief/old.pdf",
+                        latest_review_id="reviewed", latest_review_decision="accepted",
+                        latest_proposed_target_path="/other/new.pdf", latest_proposed_filename=value)
+            self.dashboard.project_filename(item)
+            self.assertIsNone(item["open_filename"])
+            self.assertNotIn("filename", self.dashboard.review_filters(item))
+
     def test_filename_request_refuses_readonly_mode(self):
         with mock.patch.object(self.dashboard, "review_writes_enabled", return_value=False), mock.patch.object(
                 self.dashboard, "db_connect") as connect:

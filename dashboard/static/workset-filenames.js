@@ -18,7 +18,6 @@
     if (!/^\/volume1\/data\/Persoonlijk\/(Actief|Inactief)\//.test(doc.path)) return;
     const box = document.createElement('details');
     box.className = 'filename-actions';
-    box.open = Boolean(doc.open_filename);
     box.innerHTML = '<summary>Bestandsnaam wijzigen</summary>' +
       '<label>Nieuwe bestandsnaam<input class="proposed-filename" maxlength="255"></label>' +
       '<small>De huidige extensie blijft behouden. De map en beoordeling blijven gelijk.</small>' +
@@ -30,9 +29,22 @@
     const input = box.querySelector('input'), message = box.querySelector('p'), list = box.querySelector('ol');
     const buttons = [...box.querySelectorAll('[data-name-action]')];
     const current = doc.path.split('/').pop();
-    input.placeholder = current;
-    input.value = doc.open_filename || '';
-    const lock = busy => { input.disabled = busy; buttons.forEach(b => b.disabled = busy); };
+    const stem = name => name.lastIndexOf('.') > 0 ? name.slice(0, name.lastIndexOf('.')) : name;
+    const changed = value => {
+      const name = value.trim().toLowerCase();
+      const original = current.toLowerCase();
+      return name && name !== original && name !== stem(original) && stem(name) !== stem(original);
+    };
+    input.autocomplete = 'off';
+    const saved = doc.open_filename || '';
+    input.value = changed(saved) ? saved : '';
+    box.open = Boolean(input.value);
+    const updateButtons = () => {
+      const disabled = input.disabled || !changed(input.value);
+      buttons.forEach(button => button.disabled = disabled);
+    };
+    input.oninput = updateButtons;
+    const lock = busy => { input.disabled = busy; updateButtons(); };
     const status = (key, reason) => {
       message.textContent = [labels[key], reasons[reason]].filter(Boolean).join(' ');
       if (key === 'queued') message.textContent += ' Vernieuw Werkset voor de uitkomst.';
@@ -75,6 +87,7 @@
       } catch { message.textContent = 'Naamhistorie niet beschikbaar.'; }
     };
     for (const button of buttons) button.onclick = async () => {
+      if (button.disabled) return;
       const action = button.dataset.nameAction;
       const request = {file_id: doc.file_id, source_path: doc.path, content_sha256: doc.content_sha256,
         idempotency_key: reviewId(), filename: input.value.trim()};
