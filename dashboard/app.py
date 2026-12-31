@@ -487,6 +487,25 @@ def metadata_backlog(client, stream):
     return None
 
 
+@app.get("/api/v1/onedrive-monitor")
+def onedrive_history():
+    with db_connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('public.core_onedrive_checks')")
+        if not cur.fetchone()[0]:
+            return {"runs": [], "ready": False}
+        cur.execute("""SELECT day, observed_at, status, counts, issues
+                       FROM core_onedrive_checks ORDER BY day DESC LIMIT 31""")
+        runs = [dict(zip(("day", "at", "status", "counts", "issues"), row)) for row in cur]
+        cur.execute("""WITH clock AS (SELECT now() AT TIME ZONE 'Europe/Amsterdam' AS t)
+                       SELECT t::date - (t::time < time '13:25')::int FROM clock""")
+        due = cur.fetchone()[0]
+        cur.execute("""SELECT count(*), count(*) FILTER (WHERE status='ok')
+                       FROM core_onedrive_checks WHERE day BETWEEN '2027-01-01'
+                       AND least(date '2027-01-30', %s)""", (due,))
+        measured, healthy = cur.fetchone()
+        return {"ready": True, "runs": runs, "due": due, "measured": measured, "healthy": healthy}
+
+
 @app.get("/api/v1/overview")
 def overview():
     errors: list[str] = []

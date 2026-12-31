@@ -1,5 +1,29 @@
 name: nas
 services:
+  onedrive_monitor:
+    profiles: [onedrive]
+    build: { context: ., dockerfile: Dockerfile.onedrive }
+    restart: unless-stopped
+    depends_on: { dashboard: { condition: service_healthy } }
+    environment:
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_USER: ${DB_USER}
+      DB_PASS: ${DB_PASS}
+      DB_NAME: ${DB_NAME}
+      CLIENT_ID: ${CORE_ONEDRIVE_CLIENT_ID:-}
+    volumes:
+      - type: bind
+        source: /volume1/data/Persoonlijk/Actief
+        target: /active
+        read_only: true
+        bind: { create_host_path: false }
+      - /var/packages/CloudSync/var/log:/cloudlog:ro
+      - onedrive_state:/state
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+
   capacity_worker:
     build: { context: ., dockerfile: Dockerfile.dashboard }
     command: [python, -m, core.runtime.capacity]
@@ -255,4 +279,5 @@ services:
       retries: 3
 
 volumes:
+  onedrive_state:
   redis_data:

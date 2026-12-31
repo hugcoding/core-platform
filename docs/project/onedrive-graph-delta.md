@@ -1,8 +1,8 @@
 # OneDrive en Microsoft Graph Delta
 
-**Status op 21 december 2026** — De proef in Graph Explorer is uitgevoerd.
-CORE heeft nog geen automatische Graph-koppeling. De proef geeft geen
-vrijgave om `Actief` te koppelen.
+**SCRUM-215** voegt een optionele [NAS-monitor in CORE Pulse](onedrive-monitor.md)
+toe. Activering vereist een eigen Graph-aanmelding en een gecontroleerde uitrol.
+Hieronder staat de eerdere proef van 21 december 2026.
 
 ## Verdeling van taken
 

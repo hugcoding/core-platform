@@ -9,6 +9,13 @@
     <article class="panel"><div class="section-title"><h3>Classificatie</h3><span id="classifierState">pilot</span></div><div class="progress"><i id="progress"></i></div><div class="progress-label"><strong id="progressPct">â€”</strong><span id="progressCount">â€”</span></div></article>
     <article class="panel"><div class="section-title"><h3>NAS</h3><span>resources</span></div><div id="host" class="host"></div></article>
   </section>
+  <section class="panel reconciliation" aria-labelledby="driveTitle">
+    <div class="section-title"><h3 id="driveTitle">OneDrive &middot; Persoonlijk/Actief</h3><span>NAS &middot; dagelijks 13.20 uur</span></div>
+    <div class="recon-head"><strong id="driveState" role="status">Meting ophalen...</strong><span id="driveProgress"></span></div>
+    <p id="driveDetail"></p>
+    <details><summary>Meetgeschiedenis</summary><ol id="driveHistory"></ol></details>
+  </section>
+  <script defer src="/coredashboard/assets/onedrive.js"></script>
   <section class="panel reconciliation" aria-labelledby="reconTitle">
     <div class="section-title"><h3 id="reconTitle">Reconciliatie</h3><span>NAS · Redis · PostgreSQL</span></div>
     <div class="recon-head"><strong id="reconStatus" role="status">Metingen ophalen…</strong><span id="reconTime"></span></div>
