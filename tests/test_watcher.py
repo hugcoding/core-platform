@@ -108,6 +108,39 @@ class WatcherTests(unittest.TestCase):
         self.assertFalse(watcher.publish("UPSERT", "/volume1/photo/@eaDir/thumb.jpg"))
         self.assertEqual([], watcher.r.events)
 
+    def test_recycle_and_restore_use_only_visible_path_even_during_debounce(self):
+        source = os.path.normpath("/volume1/data/Persoonlijk/Actief/proef.txt")
+        trash = "/volume1/data/#recycle/Persoonlijk/Actief/proef.txt"
+        handler = watcher.CoreEventHandler()
+        watcher.publish("UPSERT", source)
+        for src, dst in [(source, trash), (trash, source), (source, trash)]:
+            handler.on_moved(types.SimpleNamespace(is_directory=False, src_path=src, dest_path=dst))
+        jobs = [job for _, job in watcher.r.events]
+        self.assertEqual(["UPSERT", "DELETE", "UPSERT", "DELETE"], [job["event"] for job in jobs])
+        self.assertEqual("moved_to_recycle", jobs[1]["reason"])
+        self.assertEqual("restored_from_recycle", jobs[2]["reason"])
+        for job in jobs[1:]:
+            self.assertEqual(source, job["path"])
+            self.assertEqual(watcher.WATCH_ROOTS[0], job["scan_root"])
+            self.assertNotIn("old_path", job)
+        self.assertNotIn("#recycle", str(watcher.r.hashes))
+
+    def test_recycle_ignores_internal_moves_temporary_files_and_unwatched_sources(self):
+        trash = "/volume1/data/#recycle/proef.txt"
+        for old in (trash + ".old", "/volume1/data/x.crswap", "/outside/test.txt", "/volume1/data/@eaDir/x"):
+            self.assertFalse(watcher.publish("MOVE", trash, old))
+        self.assertFalse(watcher.publish("MOVE", "/outside/test.txt", trash))
+        self.assertFalse(watcher.publish("DELETE", trash))
+        self.assertEqual([], watcher.r.events)
+
+    def test_recycled_directory_only_marks_visible_side_dirty(self):
+        event = types.SimpleNamespace(is_directory=True, src_path="/volume1/data/old",
+                                      dest_path="/volume1/data/#recycle/old")
+        with mock.patch.object(watcher, "mark_dirty") as dirty:
+            watcher.CoreEventHandler().on_moved(event)
+            dirty.assert_called_once_with(event.src_path)
+        self.assertEqual([], watcher.r.events)
+
     def test_temporary_notifications_leave_no_redis_state(self):
         handler = watcher.CoreEventHandler()
         for name in ("a.pdf.CrSwap", "a.crdownload", "a.TMP", "a.part", "~$report.xlsx"):

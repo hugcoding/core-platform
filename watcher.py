@@ -143,8 +143,26 @@ def schedule_startup_recovery():
     return roots
 
 
+def in_recycle(path):
+    return "#recycle" in os.path.normpath(path).split(os.sep)
+
+
 def publish(event, path, old_path=None):
     path = os.path.normpath(path)
+    recycle_reason = None
+    if event == "MOVE" and old_path:
+        old_path = os.path.normpath(old_path)
+        if in_recycle(path):
+            # Only the visible source disappears. Never index the recycle tree.
+            if not watch_root_for_path(old_path) or should_skip_path(old_path) or is_temporary_file(old_path):
+                return False
+            event, path, old_path = "DELETE", old_path, None
+            recycle_reason = "moved_to_recycle"
+        elif in_recycle(old_path):
+            if not watch_root_for_path(path):
+                return False
+            event, old_path = "UPSERT", None
+            recycle_reason = "restored_from_recycle"
     temporary_move = event == "MOVE" and old_path and (
         is_temporary_file(old_path) or is_temporary_file(path)
     )
@@ -158,7 +176,8 @@ def publish(event, path, old_path=None):
         return False
 
     dedupe_key = f"{DEBOUNCE_PREFIX}{event}:{path}"
-    if not r.set(dedupe_key, "1", nx=not temporary_move, ex=DEBOUNCE_SECONDS):
+    # Crossing the recycle boundary must not suppress a rapid restore or delete.
+    if not recycle_reason and not r.set(dedupe_key, "1", nx=not temporary_move, ex=DEBOUNCE_SECONDS):
         return False
 
     payload = {
@@ -169,6 +188,8 @@ def publish(event, path, old_path=None):
     }
     if old_path:
         payload["old_path"] = os.path.normpath(old_path)
+    if recycle_reason:
+        payload.update(reason=recycle_reason, scan_root=watch_root_for_path(path))
 
     r.xadd(STREAM_KEY, payload)
     mark_dirty(path)
@@ -194,15 +215,16 @@ class CoreEventHandler(FileSystemEventHandler):
     def on_deleted(self, event):
         if not event.is_directory:
             publish("DELETE", event.src_path)
-        else:
+        elif not in_recycle(event.src_path):
             mark_dirty(event.src_path)
 
     def on_moved(self, event):
         if not event.is_directory:
             publish("MOVE", event.dest_path, old_path=event.src_path)
         else:
-            mark_dirty(event.src_path)
-            mark_dirty(event.dest_path)
+            for path in (event.src_path, event.dest_path):
+                if not in_recycle(path):
+                    mark_dirty(path)
 
 
 def heartbeat(status):
