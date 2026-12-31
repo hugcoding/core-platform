@@ -16,7 +16,7 @@ DUPLICATE_DELETE_CONFIRMATION = "INVALIDATE_DUPLICATE_DELETE_OBSERVATIONS"
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="file-event-corrections")
     result.add_argument(
-        "--kind", choices=("read-events", "duplicate-deletes"), default="read-events"
+        "--kind", choices=("read-events", "duplicate-deletes", "maintenance"), default="read-events"
     )
     result.add_argument("--limit", type=int, default=100)
     mode = result.add_mutually_exclusive_group(required=True)
@@ -38,9 +38,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.limit < 1:
         raise SystemExit("--limit must be positive")
-    confirmation = (
-        DUPLICATE_DELETE_CONFIRMATION if args.kind == "duplicate-deletes" else CONFIRMATION
-    )
+    confirmation = {"duplicate-deletes": DUPLICATE_DELETE_CONFIRMATION,
+                    "maintenance": "INVALIDATE_VERIFIED_MAINTENANCE",
+                    "read-events": CONFIRMATION}[args.kind]
     if args.apply and args.confirm != confirmation:
         raise SystemExit(f"--apply requires --confirm {confirmation}")
 
@@ -81,25 +81,11 @@ def main(argv: list[str] | None = None) -> int:
             LIMIT %s
         """, (args.limit,))
     else:
-        cur.execute("""
-        SELECT event.id AS file_event_id, event.file_id, event.new_path,
-               event.created_at, files.modified_at_fs
-        FROM public.file_events event
-        JOIN public.files files
-          ON files.id = event.file_id AND files.path = event.new_path
-        WHERE event.event_type = 'MODIFIED'
-          AND event.source = 'filesystem_watcher'
-          AND event.event_status <> 'invalidated'
-          AND files.modified_at_fs IS NOT NULL
-          AND event.created_at > to_timestamp(files.modified_at_fs) + interval '5 minutes'
-          AND NOT EXISTS (
-              SELECT 1 FROM public.file_event_corrections correction
-              WHERE correction.file_event_id = event.id
-                AND correction.correction_type = 'invalidated_as_non_material'
-          )
-        ORDER BY event.created_at, event.id
-        LIMIT %s
-        """, (args.limit,))
+        from core.integrity.event_audit import CANDIDATES
+        scope = " WHERE source='filesystem_watcher'" if args.kind == "read-events" else ""
+        cur.execute("SELECT * FROM (" + CANDIDATES + ") candidates" + scope +
+                    " ORDER BY (rule='equal_sha256') DESC, created_at, file_event_id LIMIT %s",
+                    (args.limit,))
     rows = cur.fetchall()
 
     inserted = 0
@@ -117,13 +103,12 @@ def main(argv: list[str] | None = None) -> int:
                     "rule": "same_file_path_watcher_delete_precedes_scanner_delete_without_intervening_state_change",
                 }
             else:
+                if row["rule"] != "equal_sha256":
+                    continue
                 correction_type = "invalidated_as_non_material"
-                reason = "Watcher notification cannot represent the recorded filesystem modification"
-                evidence = {
-                    "event_created_at": row["created_at"].isoformat(),
-                    "current_filesystem_mtime": row["modified_at_fs"],
-                    "rule": "watcher_event_more_than_5m_after_unchanged_filesystem_mtime",
-                }
+                reason = "Equal SHA-256 and equal size at observation"
+                evidence = {"event_created_at": row["created_at"].isoformat(),
+                            "source": row["source"], "rule": row["rule"]}
             cur.execute("""
                 INSERT INTO public.file_event_corrections (
                     file_event_id, correction_type, reason, evidence
@@ -144,6 +129,10 @@ def main(argv: list[str] | None = None) -> int:
         "status": "applied" if args.apply else "dry_run",
         "kind": args.kind,
         "candidates": len(rows),
+        "eligible": sum(args.kind == "duplicate-deletes" or row.get("rule") == "equal_sha256"
+                        for row in rows),
+        "review_only": sum(row.get("rule") in ("watcher_delay", "scanner_delay", "backfill")
+                           for row in rows),
         "corrections_inserted": inserted,
         "original_events_deleted": False,
         "file_mutations": False,

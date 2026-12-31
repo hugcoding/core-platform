@@ -303,6 +303,33 @@ class ProcessCursor:
 
 
 class MutationPersistenceTests(unittest.TestCase):
+    def test_device_fill_preserves_mutation_and_event_history(self):
+        cursor = ProcessCursor(existing_file=dict(
+            id=42, size_bytes=100, modified_at_fs=200, inode=1234,
+            filesystem_device=None, hash_content="content", deleted_at=None))
+        cursor.rowcount = 1
+        stat = types.SimpleNamespace(st_size=100, st_mtime=200, st_mtime_ns=200000000000,
+                                     st_ino=1234, st_dev=99)
+        self.process_upsert(cursor, stat_side_effect=lambda path: stat)
+        update, = [q for q, _ in cursor.calls if "UPDATE files SET modified_at_fs" in q]
+        self.assertNotIn("last_mutation_type", update)
+        self.assertNotIn("updated_at", update)
+        events = [params[2] for q, params in cursor.calls if "INSERT INTO file_events" in q]
+        self.assertEqual(["INDEX_METADATA_FILLED"], events)
+
+    def test_only_observed_equal_digest_can_override_changed_mtime(self):
+        row = dict(size_bytes=8, modified_at_fs=10, content_sha256="a"*64)
+        classify = metadata_worker.maintenance_reason
+        self.assertEqual("equal_sha256", classify(row, 8, 20, 1, 2, "prefix", "a"*64))
+        self.assertIsNone(classify(row, 8, 20, 1, 2, "prefix", "b"*64))
+        self.assertIsNone(classify(dict(row, deleted_at=1), 8, 20, 1, 2, "prefix", "a"*64))
+        self.assertIsNone(classify(dict(row, content_sha256=None), 8, 20, 1, 2, "prefix", None))
+
+    def test_legacy_backfill_uses_guarded_hash_path(self):
+        with mock.patch.object(metadata_worker, "fill_missing_hash") as fill:
+            metadata_worker.process_event(None, dict(event="UPSERT", source="hash_backfill", path="test.txt"))
+            fill.assert_called_once_with(None, "test.txt")
+
     def test_cloud_sync_timeout_does_not_delete_a_replacement_or_use_a_missing_mount(self):
         cursor = mock.Mock()
         with tempfile.TemporaryDirectory() as root:

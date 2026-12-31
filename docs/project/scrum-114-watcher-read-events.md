@@ -13,11 +13,28 @@ Echte writes, moves, renames en deletes blijven via de bestaande verwerking lope
 ## Historische correcties
 
 Oorspronkelijke events worden niet verwijderd. De migratie voegt append-only
-`file_event_corrections` toe. Alleen watcher-events waarvan de eventtijd aantoonbaar meer
-dan vijf minuten na de onveranderde filesystem-mtime ligt, zijn kandidaat voor correctie.
+`file_event_corrections` toe. SCRUM-216 scheidt onderzoekssignalen van correctiebewijs.
+Pulse toont per bron meldingen van hash-backfill en historische watcher- of scanner-
+meldingen die meer dan vijf minuten na de huidige bestandstijd op hetzelfde pad liggen.
+Die tijd kan achteraf zijn veranderd. Geen van deze signalen volstaat voor correctie.
+Alleen een actief MODIFIED-event met vastgelegde gelijke volledige SHA-256 en gelijke
+grootte komt in aanmerking. Eerdere correcties blijven ongewijzigd.
+
+De worker behandelt aanvulling van een ontbrekend apparaatnummer bij gelijke grootte,
+mtime en inode zonder tegenstrijdige hash als indexonderhoud. Bij een bestaande
+SHA-256 wordt deze opnieuw berekend zodra de stat-controle een verschil ziet.
+INDEX_METADATA_FILLED bewaart de laatste mutatie en de activiteitstijd. Een gewone
+controle zonder verschil blijft stil. Een filesystemmelding bewijst geen menselijk openen.
+
+Na herbouw van dashboard en metadata_worker is geen nieuwe tabel nodig.
+Controleer in Pulse onder Bestandsgebeurtenissen de totalen en de laatste twintig
+correcties. De meting vernieuwt elke vijf minuten zolang Pulse openstaat.
+De CLI toont per begrensde selectie eligible en review_only. De bredere onderhoudsmodus
+vereist bij toepassing de afzonderlijke bevestiging INVALIDATE_VERIFIED_MAINTENANCE.
 
 ```bash
 core metadata correct-read-events --limit 100 --dry-run
+core metadata correct-read-events --kind maintenance --limit 100 --dry-run
 ```
 
 Toepassen vereist een expliciete bevestiging:
