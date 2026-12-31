@@ -303,6 +303,35 @@ class ProcessCursor:
 
 
 class MutationPersistenceTests(unittest.TestCase):
+    def test_recycle_rechecks_path_and_records_only_first_active_deletion(self):
+        cursor = mock.Mock()
+        cursor.fetchone.side_effect = [{"id": 42, "content_sha256": "abc", "size_bytes": 17}, None]
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "proef.txt"
+            destination = Path(root) / "#recycle" / source.name
+            destination.parent.mkdir()
+            source.write_bytes(b"fixture")
+            source.rename(destination)
+            job = dict(event="DELETE", source="filesystem_watcher", reason="moved_to_recycle",
+                       scan_root=root, path=str(source))
+            with mock.patch.object(metadata_worker, "recompute_golden_group") as recompute:
+                metadata_worker.process_event(cursor, job)
+                metadata_worker.process_event(cursor, job)
+                recompute.assert_called_once_with(cursor, "abc", 17, "filesystem_watcher")
+            calls = [call.args for call in cursor.execute.call_args_list]
+            events = [params for sql, params in calls if "INSERT INTO file_events" in sql]
+            self.assertEqual(1, len(events))
+            self.assertEqual((42, None, "DELETED", str(source), None), events[0][:5])
+            self.assertEqual("moved_to_recycle", events[0][-3])
+            self.assertTrue(all("deleted_at IS NULL" in sql for sql, _ in calls if "UPDATE files" in sql))
+            destination.rename(source)
+            cursor.reset_mock()
+            metadata_worker.process_event(cursor, job)
+            cursor.execute.assert_not_called()
+        with self.assertRaises(OSError):
+            metadata_worker.process_event(cursor, job)
+        cursor.execute.assert_not_called()
+
     def test_scanner_delete_rechecks_returned_file_and_unavailable_root(self):
         cursor = mock.Mock()
         with tempfile.TemporaryDirectory() as root:

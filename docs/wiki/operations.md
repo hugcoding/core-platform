@@ -241,6 +241,31 @@ Herhaal de scan om de afwezigheidsdrempel te bereiken. Controleer na verwerking
 met een volgende scan of dezelfde afwijkingen wegblijven. Een lege wachtrij alleen
 bewijst geen volledige index. Bestaande DLQ-berichten worden niet opnieuw afgespeeld.
 
+### SCRUM-214 — Verplaatsen naar de Synology-prullenbak
+
+Bij een verplaatsing van een bewaakt bestand naar `#recycle` publiceert de
+watcher een DELETE voor het oorspronkelijke pad. De metadata-worker controleert
+de bereikbaarheid van de bewaakte map en of het bronpad nog ontbreekt. Alleen
+een actief record krijgt een verwijderdatum en een DELETED-event met reden
+`moved_to_recycle`. De historie blijft staan. Een verplaatsing uit de prullenbak
+geeft een UPSERT voor het zichtbare doelpad. Bij terugzetten op hetzelfde pad
+kan CORE het bestaande record herstellen. Interne prullenbakmutaties blijven
+buiten de index. Reconciliatie blijft nodig bij gemiste events.
+
+Werk eerst de metadata-worker bij en daarna de watcher. Geen schemamigratie.
+
+```sh
+/usr/local/bin/docker compose up -d --no-deps --build metadata_worker &&
+/usr/local/bin/docker compose up -d --no-deps --build watcher
+```
+
+Controleer beide heartbeats. Verwijder via OneDrive uitsluitend een nieuw
+proefbestand nadat CORE het heeft geregistreerd. Verifieer na de synchronisatie
+één DELETED op hetzelfde file_id, behoud van eerdere gebeurtenissen, geen actief
+prullenbakpad en geen nieuwe DLQ-melding. Controleer dit vóór een hercontrole
+of scan. Bij problemen de vorige watcher terugzetten en daarna zo nodig de
+vorige metadata-worker. Verwijder geen historie.
+
 ### SCRUM-189 — Tijdelijke bestanden
 
 Scanner en watcher delen het bestandsfilter in `core/metadata/temporary_files.py`.
