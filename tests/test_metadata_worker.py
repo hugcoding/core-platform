@@ -303,6 +303,18 @@ class ProcessCursor:
 
 
 class MutationPersistenceTests(unittest.TestCase):
+    def test_cloud_sync_timeout_does_not_delete_a_replacement_or_use_a_missing_mount(self):
+        cursor = mock.Mock()
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "replacement.txt"
+            path.touch()
+            job = dict(event="DELETE", source="filesystem_watcher", reason="cloud_sync_source_missing",
+                       scan_root=root, path=str(path))
+            metadata_worker.process_event(cursor, job)
+        with self.assertRaises(OSError):
+            metadata_worker.process_event(cursor, job)
+        cursor.execute.assert_not_called()
+
     def test_recycle_rechecks_path_and_records_only_first_active_deletion(self):
         cursor = mock.Mock()
         cursor.fetchone.side_effect = [{"id": 42, "content_sha256": "abc", "size_bytes": 17}, None]

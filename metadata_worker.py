@@ -674,8 +674,9 @@ def process_event(cur, data):
         return fill_missing_hash(cur, path)
 
     if "delete" in event:
-        recycled = data.get("source") == "filesystem_watcher" and data.get("reason") == "moved_to_recycle"
-        if data.get("source") == "polling_scanner" or recycled:
+        reason = data.get("reason") if data.get("source") == "filesystem_watcher" else None
+        guarded = reason in ("moved_to_recycle", "cloud_sync_source_missing")
+        if data.get("source") == "polling_scanner" or guarded:
             root = data.get("scan_root")
             if root and not os.path.isdir(root):
                 raise OSError("Reconciliation root unavailable")
@@ -700,7 +701,7 @@ def process_event(cur, data):
                 cur, file_id=row["id"], event_type="DELETED",
                 source=data.get("source", "polling_scanner"),
                 old_path=path, scan_session_id=data.get("scan_session_id"),
-                reason="moved_to_recycle" if recycled else None,
+                reason=reason if guarded else None,
             )
             recompute_golden_group(
                 cur, row["content_sha256"], row["size_bytes"],

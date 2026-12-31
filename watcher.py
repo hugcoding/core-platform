@@ -147,9 +147,13 @@ def in_recycle(path):
     return "#recycle" in os.path.normpath(path).split(os.sep)
 
 
-def publish(event, path, old_path=None):
+def in_cloud_sync_workdir(path):
+    directory = os.path.normpath(path) + os.sep
+    return os.sep + os.path.join("@eaDir", "@tmp", "cloud-syncd.work.dir", "") in directory
+
+
+def publish(event, path, old_path=None, *, boundary_reason=None):
     path = os.path.normpath(path)
-    recycle_reason = None
     if event == "MOVE" and old_path:
         old_path = os.path.normpath(old_path)
         if in_recycle(path):
@@ -157,12 +161,12 @@ def publish(event, path, old_path=None):
             if not watch_root_for_path(old_path) or should_skip_path(old_path) or is_temporary_file(old_path):
                 return False
             event, path, old_path = "DELETE", old_path, None
-            recycle_reason = "moved_to_recycle"
+            boundary_reason = "moved_to_recycle"
         elif in_recycle(old_path):
             if not watch_root_for_path(path):
                 return False
             event, old_path = "UPSERT", None
-            recycle_reason = "restored_from_recycle"
+            boundary_reason = "restored_from_recycle"
     temporary_move = event == "MOVE" and old_path and (
         is_temporary_file(old_path) or is_temporary_file(path)
     )
@@ -177,7 +181,7 @@ def publish(event, path, old_path=None):
 
     dedupe_key = f"{DEBOUNCE_PREFIX}{event}:{path}"
     # Crossing the recycle boundary must not suppress a rapid restore or delete.
-    if not recycle_reason and not r.set(dedupe_key, "1", nx=not temporary_move, ex=DEBOUNCE_SECONDS):
+    if not boundary_reason and not r.set(dedupe_key, "1", nx=not temporary_move, ex=DEBOUNCE_SECONDS):
         return False
 
     payload = {
@@ -188,8 +192,8 @@ def publish(event, path, old_path=None):
     }
     if old_path:
         payload["old_path"] = os.path.normpath(old_path)
-    if recycle_reason:
-        payload.update(reason=recycle_reason, scan_root=watch_root_for_path(path))
+    if boundary_reason:
+        payload.update(reason=boundary_reason, scan_root=watch_root_for_path(path))
 
     r.xadd(STREAM_KEY, payload)
     mark_dirty(path)
@@ -200,6 +204,46 @@ def publish(event, path, old_path=None):
 
 
 class CoreEventHandler(FileSystemEventHandler):
+    def __init__(self):
+        super().__init__()
+        self.pending_moves = {}
+        self.pending_lock = threading.Lock()
+
+    def flush_pending(self):
+        # A missing second notification is not proof of a recycle operation.
+        # Request a guarded recheck of the original path after a grace period.
+        cutoff = time.monotonic() - 30
+        with self.pending_lock:
+            expired = [key for key, (_, start) in self.pending_moves.items() if start <= cutoff]
+            sources = [self.pending_moves.pop(key)[0] for key in expired]
+        for source in sources:
+            publish("DELETE", source, boundary_reason="cloud_sync_source_missing")
+
+    def cloud_move(self, source, target):
+        # The recursive observer sees two MOVE events via the Synology workdir.
+        # Only correlate the exact intermediate path, never a basename.
+        with self.pending_lock:
+            pending = self.pending_moves.pop(source, None)
+            if in_cloud_sync_workdir(target):
+                if pending:
+                    self.pending_moves[target] = pending
+                elif watch_root_for_path(source) and not should_skip_path(source) and not is_temporary_file(source):
+                    self.pending_moves[target] = (source, time.monotonic())
+                return
+        if pending:
+            original = pending[0]
+            if in_recycle(target):
+                publish("MOVE", target, old_path=original)
+                return
+            if should_skip_path(target) or is_temporary_file(target):
+                publish("DELETE", original, boundary_reason="cloud_sync_source_missing")
+                return
+            if original != target:
+                publish("MOVE", target, old_path=original, boundary_reason="cloud_sync_move")
+                return
+        if watch_root_for_path(target):
+            publish("UPSERT", target, boundary_reason="cloud_sync_arrival")
+
     def on_created(self, event):
         if not event.is_directory:
             publish("UPSERT", event.src_path)
@@ -215,15 +259,18 @@ class CoreEventHandler(FileSystemEventHandler):
     def on_deleted(self, event):
         if not event.is_directory:
             publish("DELETE", event.src_path)
-        elif not in_recycle(event.src_path):
+        elif not should_skip_path(event.src_path):
             mark_dirty(event.src_path)
 
     def on_moved(self, event):
         if not event.is_directory:
+            if in_cloud_sync_workdir(event.src_path) or in_cloud_sync_workdir(event.dest_path):
+                self.cloud_move(os.path.normpath(event.src_path), os.path.normpath(event.dest_path))
+                return
             publish("MOVE", event.dest_path, old_path=event.src_path)
         else:
             for path in (event.src_path, event.dest_path):
-                if not in_recycle(path):
+                if not should_skip_path(path):
                     mark_dirty(path)
 
 
@@ -271,6 +318,7 @@ def main():
 
     try:
         while observer.is_alive():
+            handler.flush_pending()
             heartbeat("watching")
             time.sleep(min(10, HEARTBEAT_TTL / 3))
     finally:

@@ -243,6 +243,16 @@ bewijst geen volledige index. Bestaande DLQ-berichten worden niet opnieuw afgesp
 
 ### SCRUM-214 — Verplaatsen naar de Synology-prullenbak
 
+Cloud Sync kan een bestand eerst vanuit Actief naar
+`@eaDir/@tmp/cloud-syncd.work.dir` verplaatsen en daarna naar `#recycle`.
+De recursieve watcher koppelt die meldingen op het volledige tussenpad.
+Hij publiceert uitsluitend het zichtbare pad. Terugkeer naar dezelfde naam
+geeft een UPSERT, verplaatsing naar een andere zichtbare naam een MOVE.
+Bij een ontbrekende tweede melding volgt na 30 seconden op de eerstvolgende
+heartbeat een broncontrole met reden `cloud_sync_source_missing`.
+De tijdelijke koppeling bestaat alleen in het geheugen. Bij een herstart
+tijdens de verplaatsing blijft de reguliere reconciliatie het vangnet.
+
 Bij een verplaatsing van een bewaakt bestand naar `#recycle` publiceert de
 watcher een DELETE voor het oorspronkelijke pad. De metadata-worker controleert
 de bereikbaarheid van de bewaakte map en of het bronpad nog ontbreekt. Alleen

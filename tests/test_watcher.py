@@ -52,7 +52,15 @@ class FakeRedis:
 
 
 class WatcherTests(unittest.TestCase):
+    source = os.path.normpath("/volume1/data/Persoonlijk/Actief/proef.txt")
+    staging = os.path.normpath("/volume1/data/@eaDir/@tmp/cloud-syncd.work.dir/unique.tmp")
+    trash = os.path.normpath("/volume1/data/#recycle/Persoonlijk/Actief/proef.txt")
+
+    def move(self, src, dst):
+        self.handler.on_moved(types.SimpleNamespace(is_directory=False, src_path=src, dest_path=dst))
+
     def setUp(self):
+        self.handler = watcher.CoreEventHandler()
         self.original_redis = watcher.r
         self.original_root = watcher.SCAN_ROOT
         self.original_watch_roots = watcher.WATCH_ROOTS
@@ -107,6 +115,60 @@ class WatcherTests(unittest.TestCase):
     def test_ignored_path_is_not_published(self):
         self.assertFalse(watcher.publish("UPSERT", "/volume1/photo/@eaDir/thumb.jpg"))
         self.assertEqual([], watcher.r.events)
+
+    def test_cloud_sync_two_hops_delete_only_the_original(self):
+        self.move(self.source, self.staging)
+        self.assertEqual([], watcher.r.events)
+        self.move(self.staging, self.trash)
+        self.move(self.staging, self.trash)
+        self.assertEqual(1, len(watcher.r.events))
+        job = watcher.r.events[0][1]
+        self.assertEqual(("DELETE", self.source, "moved_to_recycle", watcher.WATCH_ROOTS[0]),
+                         (job["event"], job["path"], job["reason"], job["scan_root"]))
+        self.assertEqual({}, self.handler.pending_moves)
+        self.assertNotIn("@eaDir", str(watcher.r.events))
+        self.assertNotIn("#recycle", str(watcher.r.events))
+
+    def test_cloud_sync_replacement_and_arrival_do_not_leak_workdir(self):
+        self.move(self.staging, self.source)
+        self.move(self.source, self.staging)
+        self.move(self.staging, self.source)
+        self.assertEqual([("UPSERT", self.source)] * 2,
+                         [(job["event"], job["path"]) for _, job in watcher.r.events])
+        self.assertNotIn("@eaDir", str(watcher.r.events))
+
+    def test_interleaved_cloud_moves_preserve_originals(self):
+        other = self.source + ".other"
+        second = os.path.join(os.path.dirname(self.staging), "sub", "unique.tmp")
+        self.move(self.source, self.staging)
+        self.move(other, second)
+        self.move(second, self.trash)
+        self.move(self.staging, self.source + ".new")
+        delete, rename = [job for _, job in watcher.r.events]
+        self.assertEqual(("DELETE", other), (delete["event"], delete["path"]))
+        self.assertEqual(("MOVE", self.source, self.source + ".new"),
+                         (rename["event"], rename["old_path"], rename["path"]))
+
+    def test_cloud_move_timeout_rechecks_once_without_claiming_recycle(self):
+        with mock.patch.object(watcher.time, "monotonic", return_value=100):
+            self.move(self.source, self.staging)
+            self.move(self.staging, self.staging + ".next")
+            self.handler.flush_pending()
+        self.assertEqual([], watcher.r.events)
+        with mock.patch.object(watcher.time, "monotonic", return_value=131):
+            self.handler.flush_pending()
+            self.handler.flush_pending()
+        self.assertEqual(1, len(watcher.r.events))
+        job = watcher.r.events[0][1]
+        self.assertEqual(("DELETE", self.source, "cloud_sync_source_missing"),
+                         (job["event"], job["path"], job["reason"]))
+
+    def test_cloud_internal_and_temporary_sources_never_trigger_delete(self):
+        for src in (self.trash, self.source + ".crswap", "/outside/test.pdf"):
+            self.move(src, self.staging)
+            self.move(self.staging, self.trash)
+        self.assertEqual([], watcher.r.events)
+        self.assertEqual({}, self.handler.pending_moves)
 
     def test_recycle_and_restore_use_only_visible_path_even_during_debounce(self):
         source = os.path.normpath("/volume1/data/Persoonlijk/Actief/proef.txt")
