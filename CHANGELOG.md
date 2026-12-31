@@ -1,5 +1,9 @@
 # NAS Metadata Platform Changelog
 
+## Unreleased
+
+- SCRUM-215 adds optional daily NAS and OneDrive metadata checks with history in CORE Pulse.
+
 ## CORE 2.1.0 - Foundation
 
 ### Added

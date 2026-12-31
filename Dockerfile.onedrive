@@ -1,0 +1,5 @@
+FROM python:3.13-alpine
+WORKDIR /app
+RUN pip install --no-cache-dir psycopg2-binary==2.9.10 msal==1.34.0 tzdata
+COPY dashboard/onedrive_monitor.py ./monitor.py
+ENTRYPOINT ["python","-Bu","monitor.py"]
