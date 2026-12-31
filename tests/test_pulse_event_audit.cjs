@@ -33,7 +33,15 @@ vm.runInNewContext(fs.readFileSync('dashboard/static/event-audit.js','utf8'), {
   assert.match(detail.groups[2].rows.join(' '),/Indexbeheer.*MODIFIED · hash_backfill/);
   assert.match(detail.groups[4].rows.join(' '),/Overig.*NEW_TYPE/);
   detail.groups[2].open=true;
+  data.candidates=[];
+  data.assessments=[
+    {outcome:'probable_administrative',reason:'hash_backfill_job',count:8010},
+    {outcome:'probable_administrative',reason:'reconciliation_batch',count:2048},
+    {outcome:'uncertain',reason:'scanner_delay_only',count:2686},
+    {outcome:'confirmed_change',reason:'sha256_and_size_changed',count:1}];
   await refresh();
+  assert.match(summary.textContent,/0 te onderzoeken.*12\.745 beoordeeld/);
+  assert.match(detail.rows.join(' '),/Vermoedelijk administratief · 10\.058.*Onzeker · 2\.686/);
   assert.equal(detail.groups[2].open,true);
   data=null;
   await refresh();

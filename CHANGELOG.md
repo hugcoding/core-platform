@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- SCRUM-218 stores versioned event assessments separately from corrections. Pulse separates assessed observations from pending investigations. Only confirmed changes supply an additional lifecycle signal.
+
 - SCRUM-216 adds event categories and raw versus effective counts in PostgreSQL and CORE Pulse.
 
 - SCRUM-216 distinguishes index maintenance from file changes and exposes correction history and review signals in CORE Pulse.

@@ -30,6 +30,17 @@ class FileEventCorrectionMigrationTests(unittest.TestCase):
 
 
 class FileEventCorrectionRuntimeTests(unittest.TestCase):
+    def test_pending_candidates_supports_cli_and_dashboard_cursors(self):
+        from unittest.mock import Mock
+        from core.integrity.event_audit import CANDIDATES, pending_candidates
+        cur = Mock()
+        for result in [(None,), {"relation": None}]:
+            cur.fetchone.return_value = result
+            self.assertEqual(pending_candidates(cur), CANDIDATES)
+        for result in [("assessments",), {"relation": "assessments"}]:
+            cur.fetchone.return_value = result
+            self.assertIn("a.file_event_id=e.id", pending_candidates(cur))
+
     def test_category_panel_before_and_after_migration(self):
         from unittest.mock import Mock
         from core.integrity.event_audit import categories
@@ -57,12 +68,12 @@ class FileEventCorrectionRuntimeTests(unittest.TestCase):
             main = runpy.run_path(str(ROOT / "tools/runtime/file_event_corrections.py"))["main"]
             main(["--kind", "maintenance", "--dry-run"])
             conn.rollback.assert_called_once()
-            self.assertEqual(1, cursor.execute.call_count)
+            self.assertEqual(2, cursor.execute.call_count)
             with self.assertRaises(SystemExit):
                 main(["--kind", "maintenance", "--apply"])
             main(["--kind", "maintenance", "--apply", "--confirm", "INVALIDATE_VERIFIED_MAINTENANCE"])
             conn.commit.assert_called_once()
-            self.assertEqual(3, cursor.execute.call_count)
+            self.assertEqual(5, cursor.execute.call_count)
             sql, params = cursor.execute.call_args.args
             self.assertIn("ON CONFLICT", sql)
             self.assertEqual(3, params[0])

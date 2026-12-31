@@ -49,6 +49,7 @@ SELECT
     f.size_bytes,
     f.content_sha256,
     f.modified_at_fs,
+    verified.confirmed_change_observed_at,
     f.created_at AS core_created_at,
     cg.id AS content_group_id,
     gf.id AS golden_file_id,
@@ -71,6 +72,7 @@ LEFT JOIN content_groups cg
  AND cg.size_bytes IS NOT DISTINCT FROM f.size_bytes
 LEFT JOIN files gf ON gf.id = cg.golden_file_id AND gf.deleted_at IS NULL
 LEFT JOIN v_file_temporal_profile tp ON tp.file_id = gf.id
+LEFT JOIN public.v_confirmed_file_activity verified ON verified.file_id = gf.id
 WHERE f.deleted_at IS NULL
   AND (f.path = :'source' OR f.path LIKE :'source_prefix')
   AND lower(coalesce(f.extension, '')) IN ('docx', 'xlsx')

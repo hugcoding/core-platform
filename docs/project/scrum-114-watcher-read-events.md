@@ -12,6 +12,44 @@ Echte writes, moves, renames en deletes blijven via de bestaande verwerking lope
 
 ## Historische correcties
 
+### SCRUM-218 — beoordeling zonder ongeldigverklaring
+
+De batch `SCRUM-218/v1` koppelt 12.745 beoordelingen aan bestaande event-ID's.
+De tabel `file_event_assessments` accepteert alleen aanvullingen. Een herbeoordeling
+krijgt een nieuwe batchsleutel. De hoogste assessment_id per event is actueel.
+De beoordeling is onafhankelijk van `file_event_corrections` en verandert
+de geldigheid van een event niet. Gebruik in DBeaver bijvoorbeeld
+
+```sql
+SELECT classification, assessment_reason, count(*) AS aantal,
+       count(*) FILTER (WHERE is_effective) AS effectief
+FROM public.v_assessed_file_events
+WHERE batch_key = 'SCRUM-218/v1'
+GROUP BY 1, 2 ORDER BY 1, 2;
+```
+
+In Pulse en de correctie-CLI valt een beoordeeld event buiten de open selectie.
+Onzeker blijft zichtbaar bij de beoordelingen. De bestaande brondata,
+bestandstijden en menselijke lifecyclebesluiten blijven behouden. Alleen een
+effectieve, bewezen inhoudswijziging kan via v_confirmed_file_activity een
+extra signaal leveren. De datum is het moment van waarneming door CORE.
+Het is geen bewijs van openen door een gebruiker of het precieze bewerkingstijdstip.
+
+De gecontroleerde import is eenmalig. Gebruik bij reconstructie op dezelfde
+uitgangsdatabase `python tools/runtime/prepare_event_assessments.py <register.sqlite>`
+en stuur de uitvoer rechtstreeks naar psql met ON_ERROR_STOP. Standaard volgt
+een rollback inclusief herhalingstest. Alleen met `--commit` wordt opgeslagen.
+De invoer blijft lokaal buiten Git. Verschillen met de oorspronkelijke
+kandidaten of redenen breken de transactie af. Voer de historische import
+niet opnieuw uit bij reguliere releases.
+
+Na de migratie dashboard en metadata_worker vernieuwen. Controleer in Pulse
+de tellingen en in de CLI de dry-run. Bij terugdraaien van de applicatie
+blijven beoordelingen bewaard. Herstel zo nodig uitsluitend de eerdere
+v_active_document_workset via 20260810_add_active_document_workset_view.sql.
+
+### Correctieregels
+
 Oorspronkelijke events worden niet verwijderd. De migratie voegt append-only
 `file_event_corrections` toe. SCRUM-216 scheidt onderzoekssignalen van correctiebewijs.
 Pulse toont per bron meldingen van hash-backfill en historische watcher- of scanner-
