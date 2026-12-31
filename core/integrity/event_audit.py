@@ -18,6 +18,16 @@ WHERE e.event_type='MODIFIED' AND e.event_status='active'
 """
 
 
+def pending_candidates(cur):
+    cur.execute("SELECT to_regclass('public.v_current_event_assessments') AS relation")
+    row = cur.fetchone()
+    if (row["relation"] if isinstance(row, dict) else row[0]) is None:
+        return CANDIDATES
+    return CANDIDATES + """
+       AND NOT EXISTS (SELECT 1 FROM public.v_current_event_assessments a
+                       WHERE a.file_event_id=e.id)"""
+
+
 def categories(cur):
     cur.execute("SELECT to_regclass('public.v_file_events_categorized')")
     if cur.fetchone()[0] is None:
@@ -31,7 +41,13 @@ def categories(cur):
 
 
 def audit(cur):
-    cur.execute("SELECT rule, source, count(*), max(created_at) FROM (" + CANDIDATES +
+    pending = pending_candidates(cur)
+    assessments = None
+    if pending != CANDIDATES:
+        cur.execute("""SELECT classification, reason, count(*), max(assessed_at)
+                       FROM public.v_current_event_assessments GROUP BY 1,2 ORDER BY 1,2""")
+        assessments = [dict(outcome=k, reason=r, count=n, last=t) for k,r,n,t in cur.fetchall()]
+    cur.execute("SELECT rule, source, count(*), max(created_at) FROM (" + pending +
                 ") candidates GROUP BY rule, source ORDER BY rule, source")
     candidates = [dict(rule=r, source=s, count=n, last=t) for r, s, n, t in cur.fetchall()]
     cur.execute("""SELECT c.correction_type, e.source, e.event_type, count(*), max(c.created_at)
@@ -47,4 +63,5 @@ def audit(cur):
                    ORDER BY c.created_at DESC, c.id DESC LIMIT 20""")
     history = [dict(at=t, event_id=i, file_id=f, kind=k, source=s) for t,i,f,k,s in cur.fetchall()]
     return dict(candidates=candidates, applied=applied, modified=modified,
-                maintenance=maintenance, history=history, categories=categories(cur))
+                maintenance=maintenance, history=history, categories=categories(cur),
+                assessments=assessments)

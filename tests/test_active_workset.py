@@ -64,6 +64,17 @@ class ActiveWorksetPolicyTests(unittest.TestCase):
     def test_calendar_month_cutoff_is_deterministic(self):
         self.assertEqual(datetime(2025, 11, 10, 12, tzinfo=timezone.utc), subtract_months(self.as_of, 9))
 
+    def test_only_confirmed_observation_extends_activity(self):
+        source = row(1, "old.docx", "2021-01-01T00:00:00Z")
+        for outcome in ("uncertain", "probable_administrative"):
+            result = evaluate_rows([dict(source, classification=outcome, created_at="2026-07-01T00:00:00Z")],
+                                   policy=policy(), as_of=self.as_of)[0]
+            self.assertEqual("inactive", result["workset_status"])
+        source["confirmed_change_observed_at"] = "2026-07-01T00:00:00Z"
+        result = evaluate_rows([source], policy=policy(), as_of=self.as_of)[0]
+        self.assertEqual("active_candidate", result["workset_status"])
+        self.assertEqual("confirmed_change_observed_within_configured_window", result["reason"])
+
     def test_recent_mtime_is_low_confidence_active_candidate(self):
         result = evaluate_rows([row(1, "recent.docx", "2026-07-01T00:00:00Z")],
                                policy=policy(), as_of=self.as_of)[0]

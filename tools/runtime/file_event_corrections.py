@@ -81,9 +81,9 @@ def main(argv: list[str] | None = None) -> int:
             LIMIT %s
         """, (args.limit,))
     else:
-        from core.integrity.event_audit import CANDIDATES
+        from core.integrity.event_audit import pending_candidates
         scope = " WHERE source='filesystem_watcher'" if args.kind == "read-events" else ""
-        cur.execute("SELECT * FROM (" + CANDIDATES + ") candidates" + scope +
+        cur.execute("SELECT * FROM (" + pending_candidates(cur) + ") candidates" + scope +
                     " ORDER BY (rule='equal_sha256') DESC, created_at, file_event_id LIMIT %s",
                     (args.limit,))
     rows = cur.fetchall()

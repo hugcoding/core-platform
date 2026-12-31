@@ -138,6 +138,7 @@ def _evaluate(
         (source_modified, "source_metadata_modified", _confidence(row.get("modified_confidence"))),
         (source_created, "source_metadata_created", _confidence(row.get("created_confidence"))),
         (modified, "filesystem_mtime", "low"),
+        (parse_timestamp(row.get("confirmed_change_observed_at")), "confirmed_change_observed", "medium"),
     ]
     valid_signals = [signal for signal in signals if signal[0] is not None]
     activity_at, activity_source, activity_confidence = max(

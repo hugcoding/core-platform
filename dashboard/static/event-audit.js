@@ -4,6 +4,11 @@
   const fmt = n => n.toLocaleString('nl-NL');
   const date = value => new Date(value).toLocaleString('nl-NL');
   const reasons = {
+    hash_backfill_job: 'Hash-backfill',
+    reconciliation_batch: 'Reconciliatiescan',
+    sha256_and_size_changed: 'Andere SHA-256 en bestandsgrootte',
+    scanner_delay_only: 'Alleen tijdsverschil bij scanner',
+    watcher_delay_only: 'Alleen tijdsverschil bij watcher',
     backfill: 'Hash aangevuld zonder vastgelegde inhoudsvergelijking',
     scanner_delay: 'Scanner · bestandstijd meer dan vijf minuten ouder dan melding',
     watcher_delay: 'Watcher · bestandstijd meer dan vijf minuten ouder dan melding',
@@ -51,18 +56,31 @@
     try {
       const response = await fetch('/api/v1/event-corrections', {cache:'no-store'});
       if (!response.ok) throw Error();
-      const {modified, maintenance, candidates, applied, history, categories} = await response.json();
+      const {modified, maintenance, candidates, applied, history, categories, assessments} = await response.json();
       const expanded = [...detail.querySelectorAll('details')].map(group => group.open);
       const ready = total(candidates.filter(r => r.rule === 'equal_sha256'));
       summary.textContent = [
         fmt(modified) + ' effectieve MODIFIED-events',
         fmt(total(candidates) - ready) + ' te onderzoeken',
+        assessments ? fmt(total(assessments)) + ' beoordeeld' : 'Beoordelingen nog niet beschikbaar',
         fmt(ready) + ' met correctiebewijs',
         fmt(total(applied)) + ' correcties toegepast'
       ].join('   ·   ');
       detail.replaceChildren();
       showCategories(categories);
       detail.querySelectorAll('details').forEach((group,i) => { group.open = !!expanded[i]; });
+      if (assessments) {
+        line('h4', 'Beoordeelde gebeurtenissen');
+        for (const [key,label] of Object.entries({
+          probable_administrative:'Vermoedelijk administratief',
+          confirmed_change:'Bewezen inhoudswijziging', uncertain:'Onzeker'
+        })) {
+          const rows = assessments.filter(row => row.outcome === key);
+          line('p', label + ' · ' + fmt(total(rows)) +
+            rows.map(row => ' · ' + (reasons[row.reason] || row.reason) + ' (' + fmt(row.count) + ')').join(''));
+        }
+        line('p', 'Onzekere en vermoedelijk administratieve meldingen blijven geldig. Alleen bewezen wijzigingen leveren een extra activiteitsdatum op.');
+      }
       line('h4', 'Signalen binnen de effectieve historie');
       line('p', 'Een tijdsverschil of hashopdracht bewijst geen fout. Deze meldingen blijven meetellen totdat een correctie is toegepast.');
       for (const r of candidates) line('p', fmt(r.count) + ' × ' + reasons[r.rule] + ' · laatste ' + date(r.last));
