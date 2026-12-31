@@ -18,6 +18,18 @@ WHERE e.event_type='MODIFIED' AND e.event_status='active'
 """
 
 
+def categories(cur):
+    cur.execute("SELECT to_regclass('public.v_file_events_categorized')")
+    if cur.fetchone()[0] is None:
+        return None
+    cur.execute("""SELECT event_category, event_type, source, count(*),
+                          count(*) FILTER (WHERE is_effective)
+                   FROM public.v_file_events_categorized
+                   GROUP BY 1,2,3 ORDER BY 1,2,3""")
+    return [dict(category=k, event=t, source=s, count=n, effective=active)
+            for k, t, s, n, active in cur.fetchall()]
+
+
 def audit(cur):
     cur.execute("SELECT rule, source, count(*), max(created_at) FROM (" + CANDIDATES +
                 ") candidates GROUP BY rule, source ORDER BY rule, source")
@@ -35,4 +47,4 @@ def audit(cur):
                    ORDER BY c.created_at DESC, c.id DESC LIMIT 20""")
     history = [dict(at=t, event_id=i, file_id=f, kind=k, source=s) for t,i,f,k,s in cur.fetchall()]
     return dict(candidates=candidates, applied=applied, modified=modified,
-                maintenance=maintenance, history=history)
+                maintenance=maintenance, history=history, categories=categories(cur))

@@ -26,7 +26,33 @@ SHA-256 wordt deze opnieuw berekend zodra de stat-controle een verschil ziet.
 INDEX_METADATA_FILLED bewaart de laatste mutatie en de activiteitstijd. Een gewone
 controle zonder verschil blijft stil. Een filesystemmelding bewijst geen menselijk openen.
 
-Na herbouw van dashboard en metadata_worker is geen nieuwe tabel nodig.
+### Categorieën in Pulse en DBeaver
+
+Voer na de merge op de NAS vanuit `/volume1/docker/nas-stack` de viewmigratie uit.
+Stop bij fouten. Bouw daarna dashboard en metadata_worker opnieuw.
+
+```sh
+/usr/local/bin/docker exec -i postgres psql -X -v ON_ERROR_STOP=1 -1 -U hugo -d nasdb_test < database/migrations/20261231_event_categories.sql
+```
+
+De view behoudt elk origineel event, inclusief eerder gecorrigeerde en ongeldig
+verklaarde meldingen. Filter op `is_effective` voor de operationele historie.
+De categorie beschrijft de gebeurtenis. De bron laat zien hoe CORE die waarnam.
+MODIFIED uit hash_backfill of index_reconciliation valt onder indexbeheer.
+Een gewone scannerwaarneming van MODIFIED blijft documentactiviteit met
+zichtbare technische bron. Een menselijke handeling is daarmee niet bewezen.
+OPEN wordt alleen ingedeeld als zo'n event daadwerkelijk bestaat.
+
+```sql
+SELECT event_category, event_type, source, count(*) AS totaal,
+       count(*) FILTER (WHERE is_effective) AS effectief
+FROM public.v_file_events_categorized
+GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
+```
+
+Vergelijk de sommen met file_events en v_file_events_effective. Bij terugdraaien
+verwijdert de gelijknamige rollback alleen de nieuwe view.
+
 Controleer in Pulse onder Bestandsgebeurtenissen de totalen en de laatste twintig
 correcties. De meting vernieuwt elke vijf minuten zolang Pulse openstaat.
 De CLI toont per begrensde selectie eligible en review_only. De bredere onderhoudsmodus

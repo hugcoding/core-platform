@@ -30,6 +30,17 @@ class FileEventCorrectionMigrationTests(unittest.TestCase):
 
 
 class FileEventCorrectionRuntimeTests(unittest.TestCase):
+    def test_category_panel_before_and_after_migration(self):
+        from unittest.mock import Mock
+        from core.integrity.event_audit import categories
+        cur = Mock()
+        cur.fetchone.return_value = (None,)
+        self.assertIsNone(categories(cur))
+        cur.fetchone.return_value = ("v_file_events_categorized",)
+        cur.fetchall.return_value = [("index_management", "MODIFIED", "hash_backfill", 8, 8)]
+        self.assertEqual(categories(cur), [dict(category="index_management", event="MODIFIED",
+                                                source="hash_backfill", count=8, effective=8)])
+
     def test_maintenance_applies_only_positive_evidence(self):
         from datetime import datetime
         import runpy
