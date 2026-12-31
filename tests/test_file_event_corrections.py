@@ -30,11 +30,40 @@ class FileEventCorrectionMigrationTests(unittest.TestCase):
 
 
 class FileEventCorrectionRuntimeTests(unittest.TestCase):
+    def test_maintenance_applies_only_positive_evidence(self):
+        from datetime import datetime
+        import runpy
+        from unittest.mock import MagicMock, patch
+        db = MagicMock()
+        conn = db.connect.return_value
+        cursor = conn.cursor.return_value
+        cursor.rowcount = 1
+        cursor.fetchall.return_value = [
+            dict(rule=r, created_at=datetime.now(), source="polling_scanner", file_event_id=i)
+            for i, r in enumerate(("watcher_delay", "backfill", "scanner_delay", "equal_sha256"))]
+        with (patch.dict("sys.modules", {"psycopg2": db, "psycopg2.extras": db.extras}),
+              patch.dict("os.environ", DB_PORT="5432"), patch("builtins.print")):
+            main = runpy.run_path(str(ROOT / "tools/runtime/file_event_corrections.py"))["main"]
+            main(["--kind", "maintenance", "--dry-run"])
+            conn.rollback.assert_called_once()
+            self.assertEqual(1, cursor.execute.call_count)
+            with self.assertRaises(SystemExit):
+                main(["--kind", "maintenance", "--apply"])
+            main(["--kind", "maintenance", "--apply", "--confirm", "INVALIDATE_VERIFIED_MAINTENANCE"])
+            conn.commit.assert_called_once()
+            self.assertEqual(3, cursor.execute.call_count)
+            sql, params = cursor.execute.call_args.args
+            self.assertIn("ON CONFLICT", sql)
+            self.assertEqual(3, params[0])
+
     def test_apply_requires_explicit_confirmation_and_never_changes_files(self):
         source = (ROOT / "tools/runtime/file_event_corrections.py").read_text()
         self.assertIn("INVALIDATE_NON_MATERIAL_WATCHER_EVENTS", source)
-        self.assertIn("event.source = 'filesystem_watcher'", source)
-        self.assertIn("interval '5 minutes'", source)
+        from core.integrity.event_audit import CANDIDATES
+        self.assertIn("WHERE source='filesystem_watcher'", source)
+        self.assertIn("interval '5 minutes'", CANDIDATES)
+        self.assertIn("public.v_file_events_effective", CANDIDATES)
+        self.assertIn('if row["rule"] != "equal_sha256":', source)
         self.assertIn('"file_mutations": False', source)
         self.assertNotIn("DELETE FROM", source)
 

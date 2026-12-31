@@ -238,7 +238,7 @@ def path_is_missing(path):
 def get_file_by_path(cur, path):
     cur.execute(
         """SELECT id, path, deleted_at, size_bytes, modified_at_fs,
-                  filesystem_device, inode, content_sha256, created_at, updated_at
+                  filesystem_device, inode, content_sha256, hash_content, created_at, updated_at
            FROM files WHERE path = %s""",
         (path,),
     )
@@ -656,6 +656,20 @@ def fill_missing_hash(cur, path):
     recompute_golden_group(cur, digest, before.st_size, "hash_backfill")
 
 
+def maintenance_reason(row, size, mtime, device, inode, prefix, digest):
+    """Only suppress an update with positive evidence of administrative work."""
+    if not row or row.get("deleted_at") is not None or row.get("size_bytes") != size:
+        return None
+    old = row.get("content_sha256")
+    if old:
+        return "equal_sha256" if digest == old else None
+    if (row.get("modified_at_fs") != mtime or row.get("inode") != inode
+            or row.get("filesystem_device") not in (None, device)
+            or not prefix or row.get("hash_content") not in (None, prefix)):
+        return None
+    return "device_filled" if row.get("filesystem_device") is None else "metadata_refresh"
+
+
 def process_event(cur, data):
     event = str(data.get("event", "")).lower()
     path = data.get("path")
@@ -670,7 +684,7 @@ def process_event(cur, data):
         if data.get("backfill_job"):
             raise ValueError("backfill_source_protected")
         return
-    if data.get("backfill_job"):
+    if data.get("backfill_job") or data.get("source") == "hash_backfill":
         return fill_missing_hash(cur, path)
 
     if "delete" in event:
@@ -764,19 +778,21 @@ def process_event(cur, data):
     hash_path = xxhash.xxh64(path).hexdigest()
     hash_content = hash_first_1024(path)
     mime = get_mime(path)
-    if extension in FULL_HASH_EXTENSIONS and size_bytes > 0:
-        unchanged = (
-            existing_file
-            and existing_file.get("content_sha256")
-            and existing_file.get("size_bytes") == size_bytes
-            and existing_file.get("modified_at_fs") == modified_at_fs
-        )
-        content_sha256 = (
-            existing_file["content_sha256"] if unchanged else hash_full_sha256(path)
-        )
+    if size_bytes > 0 and (extension in FULL_HASH_EXTENSIONS or
+                           (existing_file and existing_file.get("content_sha256"))):
+        content_sha256 = hash_full_sha256(path)
+        if existing_file and existing_file.get("content_sha256") and not content_sha256:
+            raise OSError("Cannot verify prior content")
     else:
         content_sha256 = None
 
+    maintenance = maintenance_reason(existing_file, size_bytes, modified_at_fs,
+                                     filesystem_device, inode, hash_content, content_sha256)
+    if maintenance:
+        after = os.stat(path)
+        if (after.st_size, after.st_mtime_ns, after.st_ino, after.st_dev) != (
+                stat.st_size, stat.st_mtime_ns, inode, filesystem_device):
+            raise OSError("File changed during metadata verification")
     values = (
         folder_id,
         filename,
@@ -838,6 +854,23 @@ def process_event(cur, data):
             rename_candidate["path"],
             path,
         )
+    elif maintenance:
+        mutation_type = "INDEX_METADATA_FILLED"
+        cur.execute("""UPDATE files SET modified_at_fs=%s, filesystem_device=%s, inode=%s,
+                       hash_content=COALESCE(%s,hash_content), mime_type=%s, content_sha256=%s,
+                       content_sha256_at=CASE WHEN %s IS NULL THEN content_sha256_at ELSE NOW() END
+                       WHERE id=%s AND path=%s AND deleted_at IS NULL AND size_bytes=%s
+                         AND modified_at_fs IS NOT DISTINCT FROM %s
+                         AND inode IS NOT DISTINCT FROM %s
+                         AND filesystem_device IS NOT DISTINCT FROM %s
+                         AND content_sha256 IS NOT DISTINCT FROM %s
+                       RETURNING id""",
+                    (modified_at_fs, filesystem_device, inode, hash_content, mime, content_sha256,
+                     content_sha256, existing_file["id"], path, size_bytes, existing_file["modified_at_fs"],
+                     existing_file["inode"], existing_file.get("filesystem_device"),
+                     existing_file.get("content_sha256")))
+        if cur.rowcount != 1:
+            raise RuntimeError("Metadata record changed during reconciliation")
     else:
         mutation_type = classify_path_mutation(existing_file)
         cur.execute("""
@@ -875,6 +908,14 @@ def process_event(cur, data):
         file_id=file_id,
         candidate_file_id=rename_candidate["id"] if rename_candidate else None,
         event_type=mutation_type,
+        reason=maintenance,
+        signals=({
+            "size_changed": existing_file.get("size_bytes") != size_bytes,
+            "mtime_changed": existing_file.get("modified_at_fs") != modified_at_fs,
+            "device_filled": existing_file.get("filesystem_device") is None,
+            "sha256_equal": (existing_file["content_sha256"] == content_sha256
+                             if existing_file.get("content_sha256") and content_sha256 else None),
+        } if existing_file else {}),
         source=data.get("source", "polling_scanner"),
         old_path=rename_candidate["path"] if rename_candidate else None,
         new_path=path,

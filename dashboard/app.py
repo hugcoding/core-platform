@@ -487,6 +487,15 @@ def metadata_backlog(client, stream):
     return None
 
 
+@app.get("/api/v1/event-corrections")
+def event_corrections():
+    from core.integrity.event_audit import audit
+    with db_connect() as conn, conn.cursor() as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        cur.execute("SET LOCAL statement_timeout = '5s'")
+        return audit(cur)
+
+
 @app.get("/api/v1/onedrive-monitor")
 def onedrive_history():
     with db_connect() as conn, conn.cursor() as cur:
