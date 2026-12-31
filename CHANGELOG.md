@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- SCRUM-216 adds event categories and raw versus effective counts in PostgreSQL and CORE Pulse.
+
 - SCRUM-216 distinguishes index maintenance from file changes and exposes correction history and review signals in CORE Pulse.
 
 - SCRUM-215 adds optional daily NAS and OneDrive metadata checks with history in CORE Pulse.
